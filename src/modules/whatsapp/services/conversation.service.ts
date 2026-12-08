@@ -8,6 +8,7 @@ import type {
 import type { InboundFlowContext } from '../../leads/types/leads.types'
 import type {
   CampaignLeadRepositoryPort,
+  ConversationData,
   LeadEventsRepositoryPort,
   LeadFlowStateRepositoryPort,
   MessageData,
@@ -17,6 +18,8 @@ import type {
 } from '../../leads/types/leads.types'
 import type { CampaignDocumentRepositoryPort } from '../../campaigns/types/campaign-document.types'
 import { uploadBuffer } from '../../../shared/storage/cloudinary-client'
+import { computeCustomerWindow, isFreeFormBlocked } from '../../../shared/whatsapp/customer-window'
+import { isUndeliverableError, isWindowClosedError } from '../../../shared/whatsapp/errors'
 import { HttpError } from '../../auth/http-error'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import type { RealtimeBus } from '../realtime/realtime-bus'
@@ -57,6 +60,23 @@ export type ConversationServiceDeps = {
 
 export class ConversationService {
   constructor(private readonly deps: ConversationServiceDeps) {}
+
+  /**
+   * Bloquea el envío de mensajes NO-plantilla cuando la ventana de servicio de
+   * 24 h de Meta está claramente cerrada. `never` (sin inbound registrado) NO
+   * bloquea: la falta de dato no prueba que la ventana esté cerrada (webhook
+   * perdido, conversación creada por outbound). En ese caso Meta responde
+   * 131047 y `mapProviderError` lo traduce al mismo 409.
+   */
+  private assertFreeFormWindow(conversation: ConversationData): void {
+    const window = computeCustomerWindow(conversation.lastInboundAt)
+    if (!isFreeFormBlocked(window)) return
+    throw new HttpError(
+      'La ventana de 24 h de WhatsApp se cerró: fuera de la ventana solo puedes enviar plantillas aprobadas por Meta.',
+      409,
+      'WINDOW_CLOSED'
+    )
+  }
 
   async processInboundEvents(
     events: NormalizedInboundEvent[],
@@ -305,11 +325,12 @@ export class ConversationService {
       conversation = refetched
     }
 
+    this.assertFreeFormWindow(conversation)
+
     const result = await provider.sendTextMessage({
       toWaId: conversation.contactWaId,
       text: input.text,
     })
-
     const sentAt = new Date()
     const savedMessage = await this.deps.messages.create({
       conversationId: conversation.id,
@@ -383,6 +404,8 @@ export class ConversationService {
       throw new HttpError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND')
     }
 
+    this.assertFreeFormWindow(conversation)
+
     const mediaType = doc.mimeType.startsWith('image/') ? 'image' : 'document'
 
     // Lazy cache: obtener o crear meta_media_id
@@ -410,6 +433,12 @@ export class ConversationService {
         fileName: mediaType === 'document' ? doc.fileName : undefined,
       })
     } catch (sendErr) {
+      // Re-subir solo ayuda si el problema era el media_id. Un error de ventana
+      // (131047/470) o de no entregable no se arregla re-subiendo el archivo:
+      // repetir la llamada solo gasta cuota y esconde el motivo real.
+      if (isWindowClosedError(sendErr) || isUndeliverableError(sendErr)) {
+        throw sendErr
+      }
       // Re-subir a Meta y reintentar
       console.error('[conversation] media send failed, re-uploading', sendErr)
       const cloudinaryRes = await fetch(doc.cloudinaryUrl)

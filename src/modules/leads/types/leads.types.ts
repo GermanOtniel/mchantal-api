@@ -1,5 +1,6 @@
 import type { FlowDefinition } from '../../campaigns/types/flow.types'
 import type { NormalizedMessage } from '../../../shared/whatsapp/types/inbound.types'
+import type { CustomerWindow } from '../../../shared/whatsapp/customer-window'
 import type { LeadEventType } from '../../../entities/leads/lead-event.entity'
 
 export type { LeadEventType }
@@ -314,6 +315,7 @@ export type LeadDetailResponse = {
   enrolledAt: string
   flowState: 'active' | 'paused' | 'completed' | null
   conversationId: string | null
+  messagingWindow: CustomerWindow
   answers: LeadQAItem[]
   siblings: { campaignName: string; assignedExecutiveName: string }[]
 }
