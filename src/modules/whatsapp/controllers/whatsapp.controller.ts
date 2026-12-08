@@ -1,5 +1,6 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
 import { HttpError } from '../../auth/http-error'
+import { mapProviderError, WhatsAppProviderError } from '../../../shared/whatsapp/errors'
 import type { WhatsAppProvider } from '../../../shared/whatsapp/whatsapp-provider.interface'
 import type { ConversationService } from '../services/conversation.service'
 import { encodeMessageCursor } from '../repositories/whatsapp-message.repository'
@@ -79,6 +80,17 @@ export class WhatsAppController {
           code: err.code,
         })
       }
+      const mapped = mapProviderError(err)
+      if (mapped) {
+        request.log.error(
+          { metaCode: (err as WhatsAppProviderError).metaCode, fbtraceId: (err as WhatsAppProviderError).fbtraceId, err },
+          '[whatsapp] Meta rechazó el envío'
+        )
+        return reply.status(mapped.statusCode).send({
+          error: mapped.message,
+          code: mapped.code,
+        })
+      }
       request.log.error(err)
       return reply.status(502).send({
         error: 'Failed to send WhatsApp message',
@@ -113,6 +125,17 @@ export class WhatsAppController {
         return reply.status(err.statusCode).send({
           error: err.message,
           code: err.code,
+        })
+      }
+      const mapped = mapProviderError(err)
+      if (mapped) {
+        request.log.error(
+          { metaCode: (err as WhatsAppProviderError).metaCode, fbtraceId: (err as WhatsAppProviderError).fbtraceId, err },
+          '[whatsapp] Meta rechazó el envío del documento'
+        )
+        return reply.status(mapped.statusCode).send({
+          error: mapped.message,
+          code: mapped.code,
         })
       }
       request.log.error(err)

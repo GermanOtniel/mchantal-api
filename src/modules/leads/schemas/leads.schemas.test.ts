@@ -22,6 +22,12 @@ const basePayload = {
   enrolledAt: '2026-01-01T00:00:00.000Z',
   flowState: 'active',
   conversationId: 'conv1',
+  messagingWindow: {
+    status: 'open',
+    lastInboundAt: '2026-01-01T00:00:00.000Z',
+    expiresAt: '2026-01-02T00:00:00.000Z',
+    remainingMs: 86_400_000,
+  },
   answers: [],
 }
 

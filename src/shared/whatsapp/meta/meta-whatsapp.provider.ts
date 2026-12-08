@@ -15,6 +15,7 @@ import type {
   WebhookSubscriptionQuery,
 } from '../types/outbound.types'
 import type { WebhookHeaders, WhatsAppProvider } from '../whatsapp-provider.interface'
+import { WhatsAppProviderError, parseMetaErrorPayload } from '../errors'
 import { parseMetaInboundPayload } from './meta-webhook.parser'
 
 const GRAPH_API_VERSION = 'v21.0'
@@ -148,7 +149,7 @@ export class MetaWhatsAppProvider implements WhatsAppProvider {
     })
     if (!res.ok) {
       const errText = await res.text()
-      throw new Error(`Meta WhatsApp uploadMedia error (${res.status}): ${errText}`)
+      throw this.metaError('uploadMedia', res.status, errText)
     }
     const data = (await res.json()) as { id?: string }
     if (!data.id) throw new Error('Meta uploadMedia did not return an id')
@@ -189,6 +190,17 @@ export class MetaWhatsAppProvider implements WhatsAppProvider {
     }
   }
 
+  private metaError(op: string, status: number, raw: string): WhatsAppProviderError {
+    const meta = parseMetaErrorPayload(raw)
+    return new WhatsAppProviderError(
+      `Meta WhatsApp ${op} error (${status}): ${raw}`,
+      status,
+      meta.code,
+      meta.subcode,
+      meta.fbtraceId
+    )
+  }
+
   private async sendMessage(url: string, payload: Record<string, unknown>): Promise<{ providerMessageId: string }> {
     const res = await fetch(url, {
       method: 'POST',
@@ -200,7 +212,7 @@ export class MetaWhatsAppProvider implements WhatsAppProvider {
     })
     if (!res.ok) {
       const errText = await res.text()
-      throw new Error(`Meta WhatsApp API error (${res.status}): ${errText}`)
+      throw this.metaError('API', res.status, errText)
     }
     const data = (await res.json()) as { messages?: Array<{ id?: string }> }
     const providerMessageId = data.messages?.[0]?.id
