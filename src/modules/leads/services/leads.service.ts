@@ -1,5 +1,6 @@
 import { HttpError } from '../../auth/http-error'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
+import { computeCustomerWindow } from '../../../shared/whatsapp/customer-window'
 import { LEAD_STATUSES } from '../types/leads.types'
 import type {
   CampaignLeadRepositoryPort,
@@ -285,6 +286,7 @@ export class LeadsService {
       enrolledAt: lead.enrolledAt.toISOString(),
       flowState: flowState?.status ?? null,
       conversationId: conversation?.id ?? null,
+      messagingWindow: computeCustomerWindow(conversation?.lastInboundAt ?? null),
       answers: qa,
       siblings,
     }

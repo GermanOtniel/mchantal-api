@@ -56,6 +56,18 @@ export const LeadQAItemSchema = Type.Object({
   value: Type.String(),
 })
 
+export const CustomerWindowSchema = Type.Object({
+  status: Type.Union([
+    Type.Literal('open'),
+    Type.Literal('closing'),
+    Type.Literal('closed'),
+    Type.Literal('never'),
+  ]),
+  lastInboundAt: Type.Union([Type.String(), Type.Null()]),
+  expiresAt: Type.Union([Type.String(), Type.Null()]),
+  remainingMs: Type.Integer({ minimum: 0 }),
+})
+
 export const LeadDetailResponseSchema = Type.Object({
   id: Type.String(),
   folio: Type.Union([Type.String(), Type.Null()]),
@@ -79,6 +91,7 @@ export const LeadDetailResponseSchema = Type.Object({
     Type.Null(),
   ]),
   conversationId: Type.Union([Type.String(), Type.Null()]),
+  messagingWindow: CustomerWindowSchema,
   answers: Type.Array(LeadQAItemSchema),
   siblings: Type.Array(
     Type.Object({

@@ -1277,3 +1277,49 @@ describe('LeadsService.getUnreadCount', () => {
     expect(count).toBe(2)
   })
 })
+
+describe('LeadsService.getLead — messagingWindow (ventana de 24 h)', () => {
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000)
+
+  it('con inbound hace 2 h → status open con expiresAt', async () => {
+    const lastInboundAt = hoursAgo(2)
+    const convRepo = mkConvRepo({ findOpenByContactId: vi.fn(async () => convData({ lastInboundAt })) })
+    const svc = mkSvc({ convRepo })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+
+    expect(res.messagingWindow.status).toBe('open')
+    expect(res.messagingWindow.lastInboundAt).toBe(lastInboundAt.toISOString())
+    expect(res.messagingWindow.expiresAt).toBe(new Date(lastInboundAt.getTime() + 24 * 60 * 60 * 1000).toISOString())
+    expect(res.messagingWindow.remainingMs).toBeGreaterThan(21 * 60 * 60 * 1000)
+  })
+
+  it('sin conversación abierta → never', async () => {
+    const convRepo = mkConvRepo({ findOpenByContactId: vi.fn(async () => null) })
+    const svc = mkSvc({ convRepo })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+
+    expect(res.messagingWindow).toEqual({
+      status: 'never',
+      lastInboundAt: null,
+      expiresAt: null,
+      remainingMs: 0,
+    })
+  })
+
+  it('inbound hace 30 h → closed', async () => {
+    const convRepo = mkConvRepo({ findOpenByContactId: vi.fn(async () => convData({ lastInboundAt: hoursAgo(30) })) })
+    const svc = mkSvc({ convRepo })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+
+    expect(res.messagingWindow.status).toBe('closed')
+    expect(res.messagingWindow.remainingMs).toBe(0)
+  })
+
+  it('conversación sin inbound (lastInboundAt null) → never', async () => {
+    const convRepo = mkConvRepo({ findOpenByContactId: vi.fn(async () => convData({ lastInboundAt: null })) })
+    const svc = mkSvc({ convRepo })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+
+    expect(res.messagingWindow.status).toBe('never')
+  })
+})

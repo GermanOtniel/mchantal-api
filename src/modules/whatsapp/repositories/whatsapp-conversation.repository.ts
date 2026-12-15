@@ -83,11 +83,24 @@ export class WhatsAppConversationRepository
   }
 
   async touchLastMessage(id: string, at: Date, direction: 'inbound' | 'outbound'): Promise<void> {
-    if (direction === 'inbound') {
-      await this.repo.update({ id }, { lastMessageAt: at, lastMessageDirection: direction, lastInboundAt: at })
-    } else {
-      await this.repo.update({ id }, { lastMessageAt: at, lastMessageDirection: direction })
-    }
+    // GREATEST: si Meta entrega dos mensajes fuera de orden, un UPDATE con el
+    // timestamp viejo retrocedía last_inbound_at y ACORTABA la ventana de 24 h.
+    // La dirección solo cambia si el mensaje es el más nuevo (las expresiones
+    // del SET evalúan sobre los valores previos de la fila).
+    await this.repo.query(
+      `UPDATE "whatsapp_conversations"
+          SET "last_message_direction" = CASE
+                WHEN "last_message_at" IS NULL OR "last_message_at" <= $1 THEN $2
+                ELSE "last_message_direction"
+              END,
+              "last_message_at" = GREATEST(COALESCE("last_message_at", $1), $1),
+              "last_inbound_at" = CASE
+                WHEN $2 = 'inbound' THEN GREATEST(COALESCE("last_inbound_at", $1), $1)
+                ELSE "last_inbound_at"
+              END
+        WHERE "id" = $3`,
+      [at, direction, id]
+    )
   }
 
   async clearNeedsReplyByLeadId(leadId: string): Promise<boolean> {

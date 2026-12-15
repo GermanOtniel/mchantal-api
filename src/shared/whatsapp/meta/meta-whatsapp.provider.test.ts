@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { MetaWhatsAppProvider } from './meta-whatsapp.provider'
+import { WhatsAppProviderError, isWindowClosedError } from '../errors'
 
 const mockEnv = {
   meta: {
@@ -227,5 +228,59 @@ describe('MetaWhatsAppProvider — sendListMessage', () => {
         rows: [{ id: 'r1', title: 'O1' }],
       })
     ).rejects.toThrow('Meta WhatsApp API error')
+  })
+})
+
+describe('MetaWhatsAppProvider — errores tipados de Meta', () => {
+  let restore: () => void
+
+  beforeEach(() => {
+    restore = () => {}
+  })
+
+  afterEach(() => {
+    restore()
+  })
+
+  it('131047 → WhatsAppProviderError con metaCode y fbtraceId', async () => {
+    restore = mockFetch([
+      {
+        status: 400,
+        text: JSON.stringify({
+          error: {
+            message: 'Re-engagement message',
+            code: 131047,
+            error_subcode: 2494010,
+            fbtrace_id: 'trace-abc',
+          },
+        }),
+      },
+    ])
+    const provider = new MetaWhatsAppProvider(mockEnv as never)
+    const err = await provider
+      .sendTextMessage({ toWaId: '123', text: 'hola' })
+      .catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(WhatsAppProviderError)
+    const typed = err as WhatsAppProviderError
+    expect(typed.status).toBe(400)
+    expect(typed.metaCode).toBe(131047)
+    expect(typed.metaSubcode).toBe(2494010)
+    expect(typed.fbtraceId).toBe('trace-abc')
+    expect(typed.message).toContain('Meta WhatsApp API error (400)')
+    expect(isWindowClosedError(typed)).toBe(true)
+  })
+
+  it('body no-JSON → error tipado sin metaCode', async () => {
+    restore = mockFetch([{ status: 502, text: '<html>bad gateway</html>' }])
+    const provider = new MetaWhatsAppProvider(mockEnv as never)
+    const err = (await provider
+      .sendTextMessage({ toWaId: '123', text: 'hola' })
+      .catch((e: unknown) => e)) as WhatsAppProviderError
+
+    expect(err).toBeInstanceOf(WhatsAppProviderError)
+    expect(err.status).toBe(502)
+    expect(err.metaCode).toBeUndefined()
+    expect(isWindowClosedError(err)).toBe(false)
   })
 })

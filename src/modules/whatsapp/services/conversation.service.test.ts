@@ -17,6 +17,8 @@ import type {
   WhatsAppMessageRepositoryWidePort,
 } from '../../leads/types/leads.types'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
+import { WhatsAppProviderError } from '../../../shared/whatsapp/errors'
+import type { CampaignDocumentRepositoryPort } from '../../campaigns/types/campaign-document.types'
 import type { RealtimeBus } from '../realtime/realtime-bus'
 import type { WhatsAppRealtimeEvent } from '../realtime/types'
 
@@ -43,6 +45,7 @@ function makeDeps(over: Partial<{
   conversations: WhatsAppConversationRepositoryWidePort
   messages: WhatsAppMessageRepositoryWidePort
   campaignLeads: CampaignLeadRepositoryPort
+  campaignDocuments: CampaignDocumentRepositoryPort
   flowStates: LeadFlowStateRepositoryPort
   leadEvents: LeadEventsRepositoryPort
   flowEngine: { handleInbound: (s: WhatsAppSender, c: unknown) => Promise<void> }
@@ -69,6 +72,7 @@ function makeDeps(over: Partial<{
       countInboundByConversation: vi.fn(async () => 0),
     } as WhatsAppMessageRepositoryWidePort,
     campaignLeads: { findById: vi.fn(async () => null), existsByContactIdAndAssignee: vi.fn(async () => false) } as CampaignLeadRepositoryPort,
+    campaignDocuments: { create: vi.fn(), findById: vi.fn(async () => null), listActiveByCampaign: vi.fn(async () => []), updateMetaMediaId: vi.fn(async () => {}), softDelete: vi.fn(async () => {}) } as CampaignDocumentRepositoryPort,
     flowStates: { findByCampaignLeadId: vi.fn(async () => null), save: vi.fn(async (s: LeadFlowStateData) => s) } as LeadFlowStateRepositoryPort,
     leadEvents: { record: vi.fn(async (d: unknown) => d) } as LeadEventsRepositoryPort,
     flowEngine: { handleInbound: vi.fn(async () => {}) },
@@ -722,5 +726,243 @@ describe('ConversationService.processInboundMessage — first_inbound + re_engag
 
     expect(callOrder.indexOf('countInbound')).toBeLessThan(callOrder.indexOf('create'))
     expect(deps.leadEvents.record).toHaveBeenCalledWith(expect.objectContaining({ milestoneKind: 'first_inbound' }))
+  })
+})
+
+// ── Ventana de 24 h (customer service window) ──
+
+function makeTextProvider() {
+  return {
+    kind: 'meta',
+    sendTextMessage: vi.fn(async () => ({ providerMessageId: 'wa-out-1' })),
+    sendMediaMessage: vi.fn(async () => ({ providerMessageId: 'wa-media-1' })),
+    uploadMedia: vi.fn(async () => ({ mediaId: 'mid-2' })),
+    downloadMedia: vi.fn(),
+  } as unknown as WhatsAppProvider
+}
+
+function convWithLastInbound(lastInboundAt: Date | null): ConversationData {
+  return {
+    id: 'conv1',
+    contactId: 'ct1',
+    contactWaId: '12345',
+    status: 'open',
+    leadId: null,
+    lastMessageAt: lastInboundAt,
+    lastMessageDirection: lastInboundAt ? 'inbound' : null,
+    needsReplyClearedAt: null,
+    lastInboundAt,
+  }
+}
+
+function hoursAgo(hours: number): Date {
+  return new Date(Date.now() - hours * 60 * 60 * 1000)
+}
+
+function textDeps(lastInboundAt: Date | null) {
+  const conv = convWithLastInbound(lastInboundAt)
+  const saved: MessageData = {
+    id: 'm1', conversationId: 'conv1', direction: 'outbound', providerMessageId: 'wa-out-1',
+    type: 'text', bodyText: 'hola', status: 'pending', metadata: {}, sentAt: new Date(),
+  }
+  return makeDeps({
+    conversations: {
+      findById: vi.fn(async () => conv), setLead: vi.fn(async () => {}),
+      findOpenByContactId: vi.fn(async () => conv), createOpen: vi.fn(async () => conv),
+      touchLastMessage: vi.fn(async () => {}), clearNeedsReplyByLeadId: vi.fn(async () => true),
+    } as WhatsAppConversationRepositoryWidePort,
+    messages: {
+      create: vi.fn(async () => saved), findByProviderMessageId: vi.fn(async () => null),
+      updateStatus: vi.fn(async () => {}), updateStatusAndMetadata: vi.fn(async () => {}),
+      listByConversation: vi.fn(async () => []), countInboundByConversation: vi.fn(async () => 1),
+    } as unknown as WhatsAppMessageRepositoryWidePort,
+  })
+}
+
+describe('ConversationService.sendTextMessage — ventana de 24 h', () => {
+  it('ventana cerrada (25 h) → 409 WINDOW_CLOSED y NO llama al provider', async () => {
+    const deps = textDeps(hoursAgo(25))
+    const svc = new ConversationService(deps)
+    const provider = makeTextProvider()
+
+    await expect(svc.sendTextMessage(provider, { conversationId: 'conv1', text: 'hola' }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'WINDOW_CLOSED' })
+
+    expect(provider.sendTextMessage).not.toHaveBeenCalled()
+    expect(deps.messages.create).not.toHaveBeenCalled()
+  })
+
+  it('margen de cortesía: 24 h + 2 min aún intenta el envío', async () => {
+    const deps = textDeps(new Date(Date.now() - (24 * 60 + 2) * 60 * 1000))
+    const svc = new ConversationService(deps)
+    const provider = makeTextProvider()
+
+    const res = await svc.sendTextMessage(provider, { conversationId: 'conv1', text: 'hola' })
+
+    expect(provider.sendTextMessage).toHaveBeenCalledOnce()
+    expect(res).toEqual({ providerMessageId: 'wa-out-1', conversationId: 'conv1' })
+  })
+
+  it('lastInboundAt null (never) NO bloquea: la falta de dato no prueba ventana cerrada', async () => {
+    const deps = textDeps(null)
+    const svc = new ConversationService(deps)
+    const provider = makeTextProvider()
+
+    await svc.sendTextMessage(provider, { conversationId: 'conv1', text: 'hola' })
+
+    expect(provider.sendTextMessage).toHaveBeenCalledOnce()
+  })
+
+  it('ventana abierta (2 h) → envía normalmente', async () => {
+    const deps = textDeps(hoursAgo(2))
+    const svc = new ConversationService(deps)
+    const provider = makeTextProvider()
+
+    await svc.sendTextMessage(provider, { conversationId: 'conv1', text: 'hola' })
+
+    expect(provider.sendTextMessage).toHaveBeenCalledOnce()
+  })
+})
+
+// ── sendMediaMessage: guard + no reintento inútil ──
+
+function mediaDeps(lastInboundAt: Date | null) {
+  const conv = convWithLastInbound(lastInboundAt)
+  const doc = {
+    id: 'doc1', campaignId: 'camp1', displayName: 'Catálogo', fileName: 'catalogo.pdf',
+    mimeType: 'application/pdf', fileSize: 100, cloudinaryPublicId: 'pub1',
+    cloudinaryUrl: 'https://res.cloudinary.com/demo/catalogo.pdf', metaMediaId: 'mid-1',
+    deletedAt: null, uploadedBy: null, createdAt: new Date(), updatedAt: new Date(),
+  }
+  const saved: MessageData = {
+    id: 'm-media', conversationId: 'conv1', direction: 'outbound', providerMessageId: 'wa-media-1',
+    type: 'document', bodyText: null, status: 'pending', metadata: {}, sentAt: new Date(),
+    mediaUrl: doc.cloudinaryUrl, mediaType: 'document', mediaCaption: null, mediaFileName: doc.fileName,
+  }
+  const campaignDocuments = {
+    create: vi.fn(), findById: vi.fn(async () => doc), listActiveByCampaign: vi.fn(async () => []),
+    updateMetaMediaId: vi.fn(async () => {}), softDelete: vi.fn(async () => {}),
+  }
+  const deps = makeDeps({
+    conversations: {
+      findById: vi.fn(async () => conv), setLead: vi.fn(async () => {}),
+      findOpenByContactId: vi.fn(async () => conv), createOpen: vi.fn(async () => conv),
+      touchLastMessage: vi.fn(async () => {}), clearNeedsReplyByLeadId: vi.fn(async () => true),
+    } as WhatsAppConversationRepositoryWidePort,
+    messages: {
+      create: vi.fn(async () => saved), findByProviderMessageId: vi.fn(async () => null),
+      updateStatus: vi.fn(async () => {}), updateStatusAndMetadata: vi.fn(async () => {}),
+      listByConversation: vi.fn(async () => []), countInboundByConversation: vi.fn(async () => 1),
+    } as unknown as WhatsAppMessageRepositoryWidePort,
+    campaignDocuments: campaignDocuments as unknown as CampaignDocumentRepositoryPort,
+  })
+  return { deps, campaignDocuments }
+}
+
+function makeMediaProvider(over: Partial<Record<string, unknown>> = {}) {
+  return {
+    kind: 'meta',
+    sendTextMessage: vi.fn(async () => ({ providerMessageId: 'wa-out-1' })),
+    sendMediaMessage: vi.fn(async () => ({ providerMessageId: 'wa-media-1' })),
+    uploadMedia: vi.fn(async () => ({ mediaId: 'mid-2' })),
+    downloadMedia: vi.fn(),
+    ...over,
+  } as unknown as WhatsAppProvider & {
+    sendMediaMessage: ReturnType<typeof vi.fn>
+    uploadMedia: ReturnType<typeof vi.fn>
+  }
+}
+
+function mockFetchOk() {
+  const original = globalThis.fetch
+  globalThis.fetch = vi.fn(async () => ({
+    ok: true,
+    status: 200,
+    arrayBuffer: async () => new ArrayBuffer(4),
+  })) as unknown as typeof fetch
+  return () => { globalThis.fetch = original }
+}
+
+describe('ConversationService.sendMediaMessage — ventana de 24 h', () => {
+  it('ventana cerrada → 409 WINDOW_CLOSED sin descargar ni enviar', async () => {
+    const restore = mockFetchOk()
+    try {
+      const { deps } = mediaDeps(hoursAgo(30))
+      const svc = new ConversationService(deps)
+      const provider = makeMediaProvider()
+
+      await expect(
+        svc.sendMediaMessage(provider, { conversationId: 'conv1', campaignDocumentId: 'doc1' })
+      ).rejects.toMatchObject({ statusCode: 409, code: 'WINDOW_CLOSED' })
+
+      expect(provider.sendMediaMessage).not.toHaveBeenCalled()
+      expect(provider.uploadMedia).not.toHaveBeenCalled()
+      expect(deps.messages.create).not.toHaveBeenCalled()
+    } finally {
+      restore()
+    }
+  })
+
+  it('ventana abierta → envía el documento', async () => {
+    const restore = mockFetchOk()
+    try {
+      const { deps } = mediaDeps(hoursAgo(1))
+      const svc = new ConversationService(deps)
+      const provider = makeMediaProvider()
+
+      const res = await svc.sendMediaMessage(provider, { conversationId: 'conv1', campaignDocumentId: 'doc1' })
+
+      expect(provider.sendMediaMessage).toHaveBeenCalledOnce()
+      expect(res).toEqual({ providerMessageId: 'wa-media-1', conversationId: 'conv1' })
+    } finally {
+      restore()
+    }
+  })
+
+  it('error de ventana cerrada de Meta → NO re-sube el archivo y propaga el error', async () => {
+    const restore = mockFetchOk()
+    try {
+      const { deps } = mediaDeps(hoursAgo(1))
+      const svc = new ConversationService(deps)
+      const provider = makeMediaProvider({
+        sendMediaMessage: vi.fn(async () => {
+          throw new WhatsAppProviderError('Meta WhatsApp API error (400): ventana', 400, 131047)
+        }),
+      })
+
+      await expect(
+        svc.sendMediaMessage(provider, { conversationId: 'conv1', campaignDocumentId: 'doc1' })
+      ).rejects.toBeInstanceOf(WhatsAppProviderError)
+
+      expect(provider.sendMediaMessage).toHaveBeenCalledOnce()
+      expect(provider.uploadMedia).not.toHaveBeenCalled()
+      expect(deps.messages.create).not.toHaveBeenCalled()
+    } finally {
+      restore()
+    }
+  })
+
+  it('fallo genérico de media → SÍ re-sube y reintenta (comportamiento previo)', async () => {
+    const restore = mockFetchOk()
+    try {
+      const { deps } = mediaDeps(hoursAgo(1))
+      const svc = new ConversationService(deps)
+      let calls = 0
+      const provider = makeMediaProvider({
+        sendMediaMessage: vi.fn(async () => {
+          calls++
+          if (calls === 1) throw new Error('media id expired')
+          return { providerMessageId: 'wa-media-retry' }
+        }),
+      })
+
+      const res = await svc.sendMediaMessage(provider, { conversationId: 'conv1', campaignDocumentId: 'doc1' })
+
+      expect(provider.sendMediaMessage).toHaveBeenCalledTimes(2)
+      expect(provider.uploadMedia).toHaveBeenCalledOnce()
+      expect(res.providerMessageId).toBe('wa-media-retry')
+    } finally {
+      restore()
+    }
   })
 })

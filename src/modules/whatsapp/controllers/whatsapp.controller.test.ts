@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { WhatsAppController } from './whatsapp.controller'
 import { HttpError } from '../../auth/http-error'
+import { WhatsAppProviderError } from '../../../shared/whatsapp/errors'
 import type { ConversationService } from '../services/conversation.service'
 import type { WhatsAppProvider } from '../../../shared/whatsapp/whatsapp-provider.interface'
 import type { NormalizedInboundEvent } from '../../../shared/whatsapp/types/inbound.types'
@@ -193,6 +194,112 @@ describe('WhatsAppController.sendMessage', () => {
 
     expect(sent[0].status).toBe(502)
     expect(sent[0].body).toEqual({ error: 'Failed to send WhatsApp message', code: 'WHATSAPP_SEND_FAILED' })
+    expect(logError).toHaveBeenCalled()
+  })
+})
+describe('WhatsAppController.sendMessage — errores de Meta mapeados', () => {
+  it('131047 (fuera de ventana) → 409 WINDOW_CLOSED con mensaje accionable', async () => {
+    const conv = makeConversations({
+      sendTextMessage: vi.fn(async () => {
+        throw new WhatsAppProviderError('Meta WhatsApp API error (400): re-engagement', 400, 131047, undefined, 'trace-1')
+      }),
+    })
+    const controller = new WhatsAppController(conv, makeProvider())
+    const { request, logError } = makeRequest({ body: { conversationId: 'conv1', text: 'hola' } })
+    const { reply, sent } = makeReply()
+
+    await controller.sendMessage(request as never, reply as never)
+
+    expect(sent[0].status).toBe(409)
+    expect(sent[0].body).toMatchObject({ code: 'WINDOW_CLOSED' })
+    expect((sent[0].body as { error: string }).error).toMatch(/plantillas aprobadas/)
+    expect(logError).toHaveBeenCalled()
+  })
+
+  it('131026 (no entregable) → 422 UNDELIVERABLE', async () => {
+    const conv = makeConversations({
+      sendTextMessage: vi.fn(async () => {
+        throw new WhatsAppProviderError('Meta WhatsApp API error (400): undeliverable', 400, 131026)
+      }),
+    })
+    const controller = new WhatsAppController(conv, makeProvider())
+    const { request } = makeRequest({ body: { conversationId: 'conv1', text: 'hola' } })
+    const { reply, sent } = makeReply()
+
+    await controller.sendMessage(request as never, reply as never)
+
+    expect(sent[0].status).toBe(422)
+    expect(sent[0].body).toMatchObject({ code: 'UNDELIVERABLE' })
+  })
+
+  it('190 (token inválido) → 502 WHATSAPP_AUTH_ERROR', async () => {
+    const conv = makeConversations({
+      sendTextMessage: vi.fn(async () => {
+        throw new WhatsAppProviderError('Meta WhatsApp API error (401): expired token', 401, 190)
+      }),
+    })
+    const controller = new WhatsAppController(conv, makeProvider())
+    const { request } = makeRequest({ body: { conversationId: 'conv1', text: 'hola' } })
+    const { reply, sent } = makeReply()
+
+    await controller.sendMessage(request as never, reply as never)
+
+    expect(sent[0].status).toBe(502)
+    expect(sent[0].body).toMatchObject({ code: 'WHATSAPP_AUTH_ERROR' })
+  })
+})
+
+describe('WhatsAppController.sendMediaMessage', () => {
+  function mediaConversations(over: Partial<ConversationService> = {}): ConversationService {
+    return {
+      assertConversationInScope: vi.fn(async () => {}),
+      sendMediaMessage: vi.fn(async () => ({ providerMessageId: 'wa-media-1', conversationId: 'conv1' })),
+      ...over,
+    } as unknown as ConversationService
+  }
+
+  it('scope ok → 201 con {providerMessageId, conversationId}', async () => {
+    const conv = mediaConversations()
+    const controller = new WhatsAppController(conv, makeProvider())
+    const { request } = makeRequest({ body: { conversationId: 'conv1', campaignDocumentId: 'doc1' } })
+    const { reply, sent } = makeReply()
+
+    await controller.sendMediaMessage(request as never, reply as never)
+
+    expect(sent[0].status).toBe(201)
+    expect(sent[0].body).toEqual({ providerMessageId: 'wa-media-1', conversationId: 'conv1' })
+  })
+
+  it('131047 → 409 WINDOW_CLOSED (no se re-sube ni se reintenta)', async () => {
+    const conv = mediaConversations({
+      sendMediaMessage: vi.fn(async () => {
+        throw new WhatsAppProviderError('Meta WhatsApp API error (400): re-engagement', 400, 131047)
+      }),
+    })
+    const controller = new WhatsAppController(conv, makeProvider())
+    const { request } = makeRequest({ body: { conversationId: 'conv1', campaignDocumentId: 'doc1' } })
+    const { reply, sent } = makeReply()
+
+    await controller.sendMediaMessage(request as never, reply as never)
+
+    expect(sent[0].status).toBe(409)
+    expect(sent[0].body).toMatchObject({ code: 'WINDOW_CLOSED' })
+  })
+
+  it('Error genérico → 502 WHATSAPP_SEND_FAILED', async () => {
+    const conv = mediaConversations({
+      sendMediaMessage: vi.fn(async () => {
+        throw new Error('boom')
+      }),
+    })
+    const controller = new WhatsAppController(conv, makeProvider())
+    const { request, logError } = makeRequest({ body: { conversationId: 'conv1', campaignDocumentId: 'doc1' } })
+    const { reply, sent } = makeReply()
+
+    await controller.sendMediaMessage(request as never, reply as never)
+
+    expect(sent[0].status).toBe(502)
+    expect(sent[0].body).toEqual({ error: 'Failed to send media message', code: 'MEDIA_SEND_FAILED' })
     expect(logError).toHaveBeenCalled()
   })
 })
