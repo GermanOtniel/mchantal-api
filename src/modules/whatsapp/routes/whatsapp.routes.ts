@@ -5,6 +5,7 @@ import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import {
   loadPermissionsHook,
   requirePermission,
+  requireAllPermissions,
 } from '../../../shared/rbac/rbac.hooks'
 import { createWhatsAppProvider } from '../../../shared/whatsapp/create-whatsapp-provider'
 import { HttpError } from '../../auth/http-error'
@@ -126,7 +127,10 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
   app.get(
     '/templates',
     {
-      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      preHandler: [
+        requirePermission(PERMISSIONS.LEADS_ATTEND),
+        requireAllPermissions(PERMISSIONS.WHATSAPP_TEMPLATES_SEND),
+      ],
       schema: {
         querystring: ListTemplatesQuerySchema,
         response: {
@@ -222,7 +226,10 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
   app.post(
     '/messages/template',
     {
-      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      preHandler: [
+        requirePermission(PERMISSIONS.LEADS_ATTEND),
+        requireAllPermissions(PERMISSIONS.WHATSAPP_TEMPLATES_SEND),
+      ],
       schema: {
         body: SendTemplateMessageBodySchema,
         response: {

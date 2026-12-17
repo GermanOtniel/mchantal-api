@@ -15,6 +15,7 @@ export const PERMISSIONS = {
   LEADS_CHANGE_STATUS: 'leads.change_status',
   ANALYTICS_READ: 'analytics.read',
   WHATSAPP_TEMPLATES_MANAGE: 'whatsapp_templates.manage',
+  WHATSAPP_TEMPLATES_SEND: 'whatsapp_templates.send',
 } as const
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]
@@ -107,6 +108,11 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     key: PERMISSIONS.WHATSAPP_TEMPLATES_MANAGE,
     module: 'whatsapp',
     description: 'Sincronizar y gestionar plantillas de WhatsApp',
+  },
+  {
+    key: PERMISSIONS.WHATSAPP_TEMPLATES_SEND,
+    module: 'whatsapp',
+    description: 'Enviar plantillas aprobadas desde el chat (independiente de leads.attend)',
   },
 ]
 
