@@ -560,8 +560,12 @@ export class ConversationService {
       const expiresAt = new Date(conversation.lastTemplateSentAt.getTime() + cooldownMs)
       if (now < expiresAt) {
         const remaining = expiresAt.getTime() - now.getTime()
-        const hours = Math.floor(remaining / 3_600_000)
-        const minutes = Math.round((remaining % 3_600_000) / 60_000)
+        let hours = Math.floor(remaining / 3_600_000)
+        let minutes = Math.floor((remaining % 3_600_000) / 60_000)
+        if (minutes === 60) {
+          hours += 1
+          minutes = 0
+        }
         throw new HttpError(
           `Este lead ya recibió una plantilla hace poco: podrás enviarle otra en ${hours} h ${minutes} min (cada plantilla fuera de ventana tiene costo).`,
           409,
