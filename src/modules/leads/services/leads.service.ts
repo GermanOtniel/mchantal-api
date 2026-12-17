@@ -76,6 +76,16 @@ export class LeadsService {
       cooldownHours: number
       dailyLimit: number
       countOutboundTemplates(since: Date): Promise<number>
+    },
+    /** Contadores de costo del lead (Fase 3): opcional para tests. */
+    private readonly whatsappUsage?: {
+      conversationStats(conversationId: string): Promise<{
+        outboundSent: number
+        delivered: number
+        charged: number
+        templatesSent: number
+        templateSpendMxn: number
+      }>
     }
   ) {}
 
@@ -298,6 +308,10 @@ export class LeadsService {
         dailyLimit: this.templateUsage?.dailyLimit ?? null,
         countOutboundTemplates: this.templateUsage?.countOutboundTemplates,
       }),
+      messageStats:
+        conversation && this.whatsappUsage
+          ? await this.whatsappUsage.conversationStats(conversation.id)
+          : null,
       answers: qa,
       siblings,
     }

@@ -140,3 +140,65 @@ describe('parseMetaInboundPayload', () => {
     expect(events[0].message.text).toBeUndefined()
   })
 })
+
+describe('parseMetaInboundPayload — pricing en status webhook (Fase 3)', () => {
+  function statusPayload(pricing: unknown, extra: Record<string, unknown> = {}) {
+    return {
+      object: 'whatsapp_business_account',
+      entry: [{ changes: [{ value: {
+        statuses: [{ id: 'wamid-p1', status: 'delivered', timestamp: '1700000000', pricing, ...extra }],
+      } }] }],
+    }
+  }
+
+  it('extrae pricing billable con type/category/subtype', () => {
+    const events = parseMetaInboundPayload(statusPayload({
+      billable: false,
+      pricing_model: 'PMP',
+      type: 'free_customer_service',
+      category: 'service',
+      subtype: 'free_tier',
+    }))
+    expect(events[0].status.pricing).toEqual({
+      billable: false,
+      type: 'free_customer_service',
+      category: 'service',
+      subtype: 'free_tier',
+    })
+  })
+
+  it('extrae pricing de plantilla cobrada (regular)', () => {
+    const events = parseMetaInboundPayload(statusPayload({
+      billable: true,
+      pricing_model: 'PMP',
+      type: 'regular',
+      category: 'marketing',
+    }))
+    expect(events[0].status.pricing).toEqual({
+      billable: true,
+      type: 'regular',
+      category: 'marketing',
+    })
+  })
+
+  it('sin pricing → el campo no existe', () => {
+    const events = parseMetaInboundPayload(statusPayload(undefined))
+    expect(events[0].status.pricing).toBeUndefined()
+  })
+
+  it('pricing malformado (sin billable/category) → el campo no existe, no truena', () => {
+    expect(parseMetaInboundPayload(statusPayload({ pricing_model: 'PMP' }))[0].status.pricing).toBeUndefined()
+    expect(parseMetaInboundPayload(statusPayload({ billable: 'sí', category: null }))[0].status.pricing).toBeUndefined()
+    expect(parseMetaInboundPayload(statusPayload('raro'))[0].status.pricing).toBeUndefined()
+  })
+
+  it('failed con pricing Y error → errorMessage y pricing juntos', () => {
+    const events = parseMetaInboundPayload(statusPayload(
+      { billable: false, type: 'regular', category: 'utility' },
+      { status: 'failed', errors: [{ message: 'número inválido' }] },
+    ))
+    expect(events[0].status.status).toBe('failed')
+    expect(events[0].status.errorMessage).toBe('número inválido')
+    expect(events[0].status.pricing?.category).toBe('utility')
+  })
+})

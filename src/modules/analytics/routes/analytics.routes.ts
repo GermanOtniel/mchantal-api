@@ -16,7 +16,11 @@ import {
   OverviewChartsQuerySchema,
   OverviewChartsSchema,
   OverviewKpisSchema,
+  WhatsappMetaUsageResponseSchema,
+  WhatsappUsageQuerySchema,
+  WhatsappUsageResponseSchema,
 } from '../schemas/analytics.schemas'
+import { Type } from '@sinclair/typebox'
 
 export const analyticsPlugin: FastifyPluginAsyncTypebox = async (app) => {
   const controller = new AnalyticsController()
@@ -80,5 +84,33 @@ export const analyticsPlugin: FastifyPluginAsyncTypebox = async (app) => {
       },
     },
     controller.campaignCharts
+  )
+
+  app.get(
+    '/whatsapp-usage',
+    {
+      preHandler: requirePermission(PERMISSIONS.ANALYTICS_READ),
+      schema: {
+        querystring: WhatsappUsageQuerySchema,
+        response: { 200: WhatsappUsageResponseSchema, 400: ErrorResponseSchema },
+      },
+    },
+    controller.whatsappUsage
+  )
+
+  app.get(
+    '/whatsapp-meta-usage',
+    {
+      preHandler: requirePermission(PERMISSIONS.ANALYTICS_READ),
+      schema: {
+        querystring: Type.Object({ from: Type.Optional(Type.String()), to: Type.Optional(Type.String()) }),
+        response: {
+          200: WhatsappMetaUsageResponseSchema,
+          400: ErrorResponseSchema,
+          503: ErrorResponseSchema,
+        },
+      },
+    },
+    controller.whatsappMetaUsage
   )
 }

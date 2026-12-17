@@ -34,6 +34,18 @@ export type NormalizedMessageStatus = {
   timestamp: Date
   recipientWaId?: string
   errorMessage?: string
+  /** Clasificación contable de Meta (status webhook, oct-2026+). */
+  pricing?: MessagePricing
+}
+
+export type MessagePricing = {
+  /** true = Meta lo cobró; false = dentro del tier gratis/free entry point. */
+  billable: boolean
+  /** free_customer_service | regular | free_entry_point */
+  type: string
+  /** service | marketing | utility | authentication | group_service */
+  category: string
+  subtype?: string
 }
 
 export type NormalizedInboundEvent =
