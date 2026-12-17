@@ -79,10 +79,13 @@ export const CampaignChartsQuerySchema = Type.Object({
 })
 /* ─── Contadores de costo WhatsApp (Fase 3) ─────────────────────────────── */
 
+const MONTH_RE = /^\d{4}-\d{2}$/
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
 export const WhatsappUsageQuerySchema = Type.Object({
-  month: Type.Optional(Type.String({ pattern: '^\d{4}-\d{2}$' })),
-  from: Type.Optional(Type.String({ pattern: '^\d{4}-\d{2}-\d{2}$' })),
-  to: Type.Optional(Type.String({ pattern: '^\d{4}-\d{2}-\d{2}$' })),
+  month: Type.Optional(Type.String({ pattern: MONTH_RE.source })),
+  from: Type.Optional(Type.String({ pattern: DATE_RE.source })),
+  to: Type.Optional(Type.String({ pattern: DATE_RE.source })),
 })
 
 export const WhatsappCategorySpendSchema = Type.Object({
