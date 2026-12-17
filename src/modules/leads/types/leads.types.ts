@@ -322,6 +322,7 @@ export type LeadDetailResponse = {
   flowState: 'active' | 'paused' | 'completed' | null
   conversationId: string | null
   messagingWindow: CustomerWindow
+  templateLock: import('../../../shared/whatsapp/template-lock').TemplateLock
   answers: LeadQAItem[]
   siblings: { campaignName: string; assignedExecutiveName: string }[]
 }

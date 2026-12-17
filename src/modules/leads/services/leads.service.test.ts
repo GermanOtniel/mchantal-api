@@ -142,6 +142,11 @@ function mkSvc(over: {
   dictionaries?: MatcherDictionaryResolverPort
   contacts?: WhatsAppContactRepositoryPort
   leadEvents?: LeadEventsRepositoryPort
+  templateUsage?: {
+    cooldownHours: number
+    dailyLimit: number
+    countOutboundTemplates(since: Date): Promise<number>
+  }
 } = {}): LeadsService {
   return new LeadsService(
     over.leadsRepo ?? mkLeadsRepo(),
@@ -153,6 +158,7 @@ function mkSvc(over: {
     over.contacts ?? mkContactRepo(),
     over.leadEvents ?? mkLeadEventsRepo(),
     PAGE_SIZE,
+    over.templateUsage,
   )
 }
 
@@ -1321,5 +1327,36 @@ describe('LeadsService.getLead — messagingWindow (ventana de 24 h)', () => {
     const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
 
     expect(res.messagingWindow.status).toBe('never')
+  })
+})
+
+describe('LeadsService.getLead — templateLock (candado de plantillas)', () => {
+  const hoursAgo = (h: number) => new Date(Date.now() - h * 60 * 60 * 1000)
+
+  it('envío hace 2 h → blocked true con cooldownExpiresAt ~22 h', async () => {
+    const lastTemplateSentAt = hoursAgo(2)
+    const convRepo = mkConvRepo({ findOpenByContactId: vi.fn(async () => convData({ lastTemplateSentAt })) })
+    const svc = mkSvc({ convRepo, templateUsage: { cooldownHours: 24, dailyLimit: 5, countOutboundTemplates: vi.fn(async () => 1) } })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+
+    expect(res.templateLock.blocked).toBe(true)
+    expect(new Date(res.templateLock.cooldownExpiresAt ?? 0).getTime()).toBeGreaterThan(Date.now() + 21 * 60 * 60 * 1000)
+    expect(res.templateLock.dailyRemaining).toBe(4)
+  })
+
+  it('sin envío y con cupo → libre', async () => {
+    const convRepo = mkConvRepo({ findOpenByContactId: vi.fn(async () => convData({})) })
+    const svc = mkSvc({ convRepo, templateUsage: { cooldownHours: 24, dailyLimit: 5, countOutboundTemplates: vi.fn(async () => 2) } })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+
+    expect(res.templateLock).toEqual({ blocked: false, cooldownExpiresAt: null, dailyRemaining: 3 })
+  })
+
+  it('sin templateUsage inyectado → dailyRemaining null (no bloquea en cooldown)', async () => {
+    const convRepo = mkConvRepo({ findOpenByContactId: vi.fn(async () => convData({})) })
+    const svc = mkSvc({ convRepo })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+
+    expect(res.templateLock).toEqual({ blocked: false, cooldownExpiresAt: null, dailyRemaining: null })
   })
 })
