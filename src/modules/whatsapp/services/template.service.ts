@@ -114,10 +114,24 @@ export class TemplateService {
   private syncError(status: number, raw: string): HttpError {
     let detail = raw
     try {
-      const parsed = JSON.parse(raw) as { error?: { message?: string; fbtrace_id?: string } }
-      const fbtrace = parsed.error?.fbtrace_id ?? ''
-      const message = parsed.error?.message ?? raw
-      detail = `${message} (fbtrace: ${fbtrace})`
+      const parsed = JSON.parse(raw) as {
+        error?: {
+          message?: string
+          code?: number
+          error_subcode?: number
+          error_user_msg?: string
+          fbtrace_id?: string
+          error_data?: { details?: string }
+        }
+      }
+      const e = parsed.error
+      if (e) {
+        const parts = [e.message, e.error_user_msg, e.error_data?.details].filter(
+          (p): p is string => typeof p === 'string' && p.length > 0
+        )
+        if (e.code != null) parts.push(`code: ${e.code}${e.error_subcode != null ? ` subcode: ${e.error_subcode}` : ''}`)
+        detail = `${parts.join(' | ')} (fbtrace: ${e.fbtrace_id ?? ''}) [waba_id=${this.deps.wabaId}]`
+      }
     } catch {
       // body no-JSON: se deja el crudo
     }
