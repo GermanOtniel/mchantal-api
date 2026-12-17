@@ -323,8 +323,17 @@ export type LeadDetailResponse = {
   conversationId: string | null
   messagingWindow: CustomerWindow
   templateLock: import('../../../shared/whatsapp/template-lock').TemplateLock
+  messageStats: LeadMessageStats | null
   answers: LeadQAItem[]
   siblings: { campaignName: string; assignedExecutiveName: string }[]
+}
+
+export type LeadMessageStats = {
+  outboundSent: number
+  delivered: number
+  charged: number
+  templatesSent: number
+  templateSpendMxn: number
 }
 
 export type LeadEventData = {

@@ -195,6 +195,42 @@ describe('ConversationService.processInboundEvents — status', () => {
     const bus = deps.realtimeBus as unknown as { published: WhatsAppRealtimeEvent[] }
     expect(bus.published.filter((e) => e.type === 'message.status_updated')).toEqual([])
   })
+
+  it('delivered CON pricing: guarda pricing en metadata (persistencia Fase 3)', async () => {
+    const existing: MessageData = { id: 'm', conversationId: 'conv-9', direction: 'outbound', providerMessageId: 'out-1', type: 'text', bodyText: 'x', status: 'sent', metadata: {}, sentAt: new Date() }
+    const deps = makeDeps({ messages: { create: vi.fn(async () => ({})), findByProviderMessageId: vi.fn(async () => existing), updateStatus: vi.fn(async () => {}), updateStatusAndMetadata: vi.fn(async () => {}) } as unknown as WhatsAppMessageRepositoryWidePort })
+    const svc = new ConversationService(deps)
+    const pricing = { billable: false, type: 'free_customer_service', category: 'service' }
+    await svc.processInboundEvents([{ kind: 'status', status: status({ status: 'delivered', pricing }) }], {} as WhatsAppSender)
+    expect(deps.messages.updateStatusAndMetadata).toHaveBeenCalledWith('out-1', 'delivered', { pricing })
+  })
+
+  it('pricing fusiona con metadata previa y no reescribe error existente', async () => {
+    const existing: MessageData = { id: 'm', conversationId: 'conv-9', direction: 'outbound', providerMessageId: 'out-1', type: 'text', bodyText: 'x', status: 'sent', metadata: { nodeId: 'welcome' }, sentAt: new Date() }
+    const deps = makeDeps({ messages: { create: vi.fn(async () => ({})), findByProviderMessageId: vi.fn(async () => existing), updateStatus: vi.fn(async () => {}), updateStatusAndMetadata: vi.fn(async () => {}) } as unknown as WhatsAppMessageRepositoryWidePort })
+    const svc = new ConversationService(deps)
+    const pricing = { billable: true, type: 'regular', category: 'marketing' }
+    await svc.processInboundEvents([{ kind: 'status', status: status({ status: 'delivered', pricing }) }], {} as WhatsAppSender)
+    expect(deps.messages.updateStatusAndMetadata).toHaveBeenCalledWith('out-1', 'delivered', { nodeId: 'welcome', pricing })
+  })
+
+  it('failed con pricing + errorMessage: guarda ambos juntos', async () => {
+    const existing: MessageData = { id: 'm', conversationId: 'conv-9', direction: 'outbound', providerMessageId: 'out-1', type: 'text', bodyText: 'x', status: 'sent', metadata: {}, sentAt: new Date() }
+    const deps = makeDeps({ messages: { create: vi.fn(async () => ({})), findByProviderMessageId: vi.fn(async () => existing), updateStatus: vi.fn(async () => {}), updateStatusAndMetadata: vi.fn(async () => {}) } as unknown as WhatsAppMessageRepositoryWidePort })
+    const svc = new ConversationService(deps)
+    const pricing = { billable: false, type: 'regular', category: 'service' }
+    await svc.processInboundEvents([{ kind: 'status', status: status({ status: 'failed', errorMessage: 'inválido', pricing }) }], {} as WhatsAppSender)
+    expect(deps.messages.updateStatusAndMetadata).toHaveBeenCalledWith('out-1', 'failed', { error: 'inválido', pricing })
+  })
+
+  it('delivered SIN pricing: comportamiento anterior (updateStatus simple)', async () => {
+    const existing: MessageData = { id: 'm', conversationId: 'conv-9', direction: 'outbound', providerMessageId: 'out-1', type: 'text', bodyText: 'x', status: 'sent', metadata: {}, sentAt: new Date() }
+    const deps = makeDeps({ messages: { create: vi.fn(async () => ({})), findByProviderMessageId: vi.fn(async () => existing), updateStatus: vi.fn(async () => {}), updateStatusAndMetadata: vi.fn(async () => {}) } as unknown as WhatsAppMessageRepositoryWidePort })
+    const svc = new ConversationService(deps)
+    await svc.processInboundEvents([{ kind: 'status', status: status({ status: 'delivered' }) }], {} as WhatsAppSender)
+    expect(deps.messages.updateStatus).toHaveBeenCalledWith('out-1', 'delivered')
+    expect(deps.messages.updateStatusAndMetadata).not.toHaveBeenCalled()
+  })
 })
 
 describe('ConversationService.sendTextMessage', () => {
