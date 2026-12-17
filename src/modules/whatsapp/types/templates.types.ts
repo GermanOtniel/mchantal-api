@@ -32,11 +32,16 @@ export type MessageTemplateData = {
   lastSyncedAt: Date
 }
 
-export type MessageTemplateUpsertData = Omit<MessageTemplateData, 'id'>
+export type MessageTemplateUpsertData = Omit<MessageTemplateData, 'id' | 'wabaId'>
 
 export interface MessageTemplateRepositoryPort {
   /** Upsert del snapshot de Meta por `meta_template_id`; devuelve filas procesadas. */
   upsertMany(wabaId: string, rows: MessageTemplateUpsertData[]): Promise<number>
   findById(id: string): Promise<MessageTemplateData | null>
   listApproved(wabaId: string): Promise<MessageTemplateData[]>
+}
+
+/** Guard del envío (lo implementa TemplateService). 404/422 según estado. */
+export interface TemplateResolverPort {
+  resolveTemplate(templateId: string): Promise<MessageTemplateData>
 }
