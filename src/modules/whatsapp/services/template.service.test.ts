@@ -12,10 +12,14 @@ function templateRepoMock(rows: MessageTemplateData[] = []) {
     upsertMany: vi.fn(async (_wabaId: string, upserted: MessageTemplateUpsertData[]) => upserted.length),
     findById: vi.fn(async (id: string) => rows.find((r) => r.id === id) ?? null),
     listApproved: vi.fn(async () => rows),
+    listAll: vi.fn(async () => rows),
+    remove: vi.fn(async () => {}),
   } as unknown as MessageTemplateRepositoryPort & {
     upsertMany: ReturnType<typeof vi.fn>
     findById: ReturnType<typeof vi.fn>
     listApproved: ReturnType<typeof vi.fn>
+    listAll: ReturnType<typeof vi.fn>
+    remove: ReturnType<typeof vi.fn>
   }
 }
 
@@ -263,5 +267,244 @@ describe('TemplateService — resolveTemplate (guard del envío)', () => {
   it('APPROVED y soportada → devuelve la fila', async () => {
     const row = await service().resolveTemplate('uuid-approved')
     expect(row.metaTemplateId).toBe('1111222233334444')
+  })
+})
+
+describe('TemplateService — CRUD (Fase 2)', () => {
+  const originalFetch = globalThis.fetch
+  let restore: () => void
+
+  beforeEach(() => {
+    restore = () => {}
+  })
+  afterEach(() => {
+    restore()
+  })
+
+  function mockFetch(responses: Array<{ body: unknown; status?: number }>) {
+    let call = 0
+    globalThis.fetch = vi.fn(async () => {
+      const r = responses[Math.min(call, responses.length - 1)]
+      call++
+      return {
+        ok: (r.status ?? 200) >= 200 && (r.status ?? 200) < 300,
+        status: r.status ?? 200,
+        json: async () => r.body,
+        text: async () => JSON.stringify(r.body),
+      } as Response
+    }) as unknown as typeof fetch
+    restore = () => {
+      globalThis.fetch = originalFetch
+    }
+    return globalThis.fetch as unknown as ReturnType<typeof vi.fn>
+  }
+
+  const baseInput = {
+    name: 'seguimiento_cita',
+    category: 'UTILITY',
+    language: 'es',
+    body: 'Hola {{1}}, su cita es {{2}}.',
+    examples: ['Ana', '10 am'],
+  }
+
+  function service() {
+    return new TemplateService({
+      templates: templateRepoMock([
+        rowFixture({ id: 'uuid-1', metaTemplateId: '1111222233334444', status: 'APPROVED' }),
+        rowFixture({ id: 'uuid-pending', status: 'PENDING' }),
+        rowFixture({ id: 'uuid-rejected', status: 'REJECTED', category: 'MARKETING' }),
+        rowFixture({ id: 'uuid-disabled', status: 'DISABLED' }),
+      ]),
+      wabaId: 'waba-test',
+      accessToken: 'tok',
+    })
+  }
+
+  it('create: POST exacto y upsert local por refetch del template', async () => {
+    const fetchMock = mockFetch([
+      {
+        body: { id: '777', status: 'PENDING', category: 'UTILITY' },
+      },
+      {
+        body: {
+          id: '777',
+          name: 'seguimiento_cita',
+          language: 'es',
+          status: 'PENDING',
+          category: 'UTILITY',
+          parameter_format: 'POSITIONAL',
+          components: [
+            { type: 'BODY', text: 'Hola {{1}}, su cita es {{2}}.', example: { body_text: [['Ana', '10 am']] } },
+          ],
+          quality_score: undefined,
+          rejected_reason: undefined,
+        },
+      },
+    ])
+    const svc = service()
+    const result = await svc.create(baseInput)
+
+    expect(result).toEqual({ id: '777', status: 'PENDING', category: 'UTILITY' })
+    const calls = (fetchMock as unknown as { mock: { calls: unknown[][] } }).mock.calls
+    expect(calls[0][0]).toBe('https://graph.facebook.com/v23.0/waba-test/message_templates')
+    expect(calls[0][1].method).toBe('POST')
+    expect(JSON.parse(calls[0][1].body)).toEqual({
+      name: 'seguimiento_cita',
+      language: 'es',
+      category: 'UTILITY',
+      parameter_format: 'POSITIONAL',
+      allow_category_change: true,
+      components: [
+        {
+          type: 'BODY',
+          text: 'Hola {{1}}, su cita es {{2}}.',
+          example: { body_text: [['Ana', '10 am']] },
+        },
+      ],
+    })
+    expect(calls[1][0]).toContain('/777?fields=')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('create: nombre repetido (subcode 2388024) → 409 TEMPLATE_NAME_TAKEN', async () => {
+    mockFetch([
+      {
+        status: 400,
+        body: {
+          error: {
+            message: 'Content in This Language Already Exists',
+            code: 100,
+            error_subcode: 2388024,
+            fbtrace_id: 'f-1',
+          },
+        },
+      },
+    ])
+    const err = await service()
+      .create(baseInput)
+      .catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(409)
+    expect((err as HttpError).code).toBe('TEMPLATE_NAME_TAKEN')
+  })
+
+  it('create: nombre fuera del slug → 422 local SIN llamar a Meta', async () => {
+    const s = service()
+    const err = await s
+      .create({ ...baseInput, name: 'Nombre Bonito' })
+      .catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(422)
+    expect((err as HttpError).code).toBe('TEMPLATE_VALIDATION_FAILED')
+    expect(globalThis.fetch).toBe(originalFetch)
+  })
+
+  it('create: categoría no expuesta (AUTHENTICATION) → 422 local', async () => {
+    const s = service()
+    const err = await s
+      .create({ ...baseInput, category: 'AUTHENTICATION' })
+      .catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(422)
+    expect((err as HttpError).code).toBe('TEMPLATE_VALIDATION_FAILED')
+  })
+
+  it('edit: estatus PENDING → 403 sin Meta', async () => {
+    const s = service()
+    const err = await s
+      .edit('uuid-pending', {
+        body: 'Hola',
+        examples: [],
+        buttons: [],
+      })
+      .catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(403)
+    expect((err as HttpError).code).toBe('TEMPLATE_STATUS_NOT_EDITABLE')
+    expect(globalThis.fetch).toBe(originalFetch)
+  })
+
+  it('edit: cambiar categoría en APPROVED → 403', async () => {
+    const s = service()
+    const err = await s
+      .edit('uuid-1', { body: 'Hola', examples: [], buttons: [], category: 'MARKETING' })
+      .catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(403)
+    expect((err as HttpError).code).toBe('TEMPLATE_STATUS_NOT_EDITABLE')
+  })
+
+  it('edit: POST /{metaId} con componentes completos y refetch local', async () => {
+    const fetchMock = mockFetch([
+      { body: { success: true } },
+      {
+        body: {
+          id: '1111222233334444',
+          name: 'seguimiento_cita',
+          language: 'es',
+          status: 'PENDING',
+          category: 'UTILITY',
+          parameter_format: 'POSITIONAL',
+          components: [{ type: 'BODY', text: 'Nuevo texto' }],
+        },
+      },
+    ])
+    const svc = service()
+    const result = await svc.edit('uuid-rejected', {
+      body: 'Nuevo texto',
+      examples: [],
+      buttons: [],
+      category: 'UTILITY',
+    })
+
+    expect(result.status).toBe('PENDING')
+    const calls = (fetchMock as unknown as { mock: { calls: unknown[][] } }).mock.calls
+    expect(calls[0][0]).toBe('https://graph.facebook.com/v23.0/1111222233334444')
+    expect(JSON.parse(calls[0][1].body)).toEqual({
+      category: 'UTILITY',
+      allow_category_change: true,
+      components: [{ type: 'BODY', text: 'Nuevo texto' }],
+    })
+  })
+
+  it('edit: cuota de edición excedida en APPROVED → 429 TEMPLATE_EDIT_QUOTA', async () => {
+    mockFetch([
+      {
+        status: 400,
+        body: {
+          error: {
+            message: 'Too many edits: the template was edited less than 24 hours ago',
+            code: 100,
+            fbtrace_id: 'q-1',
+          },
+        },
+      },
+    ])
+    const err = await service()
+      .edit('uuid-rejected', { body: 'Hola', examples: [], buttons: [] })
+      .catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(429)
+    expect((err as HttpError).code).toBe('TEMPLATE_EDIT_QUOTA')
+  })
+
+  it('delete: DELETE con hsm_id+name y baja local', async () => {
+    mockFetch([{ body: { success: true } }])
+    const repo = templateRepoMock([
+      rowFixture({ id: 'uuid-1', metaTemplateId: '1111222233334444', name: 'prueba_cita' }),
+    ])
+    const svc = new TemplateService({ templates: repo, wabaId: 'waba-test', accessToken: 'tok' })
+    const result = await svc.remove('uuid-1')
+
+    expect(result).toEqual({ deleted: true })
+    const fm = globalThis.fetch as unknown as { mock: { calls: unknown[][] } }
+    const calls = fm.mock.calls
+    expect(calls[0][1].method).toBe('DELETE')
+    expect(calls[0][0]).toBe(
+      'https://graph.facebook.com/v23.0/waba-test/message_templates?hsm_id=1111222233334444&name=prueba_cita'
+    )
+    expect(repo.remove).toHaveBeenCalledWith('uuid-1')
+  })
+
+  it('delete: DISABLED → 422 sin Meta', async () => {
+    const s = service()
+    const err = await s.remove('uuid-disabled').catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(422)
+    expect((err as HttpError).code).toBe('TEMPLATE_DELETE_DISABLED')
+    expect(globalThis.fetch).toBe(originalFetch)
   })
 })

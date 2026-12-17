@@ -1,5 +1,8 @@
 import { HttpError } from '../../auth/http-error'
+import { buildTemplateComponents, TemplateValidationError } from '../../../shared/whatsapp/template-builder'
 import type {
+  CreateTemplateInput,
+  EditTemplateInput,
   MessageTemplateData,
   MessageTemplateRepositoryPort,
   MessageTemplateUpsertData,
@@ -111,13 +114,239 @@ export class TemplateService {
     return { synced: rows.length }
   }
 
+  /** ---------------------------------------------------------------
+   *  CRUD de plantillas (Fase 2). Todo gated whatsapp_templates.manage
+   *  en las rutas; aquí solo las reglas de Meta y validación de forma.
+   *  --------------------------------------------------------------- */
+
+  private static readonly EDITABLE_STATUSES = new Set(['APPROVED', 'REJECTED', 'PAUSED'])
+  private static readonly CREATE_CATEGORIES = new Set(['MARKETING', 'UTILITY'])
+  private static readonly CREATE_LANGUAGES = new Set(['es', 'es_MX'])
+
+  async create(input: CreateTemplateInput): Promise<{ id: string; status: string; category: string }> {
+    this.assertWabaConfigured()
+
+    const name = (input.name ?? '').trim()
+    if (!/^[a-z0-9_]{1,512}$/.test(name)) {
+      throw new HttpError(
+        'El nombre solo admite minúsculas, números y guiones bajos (sin espacios).',
+        422,
+        'TEMPLATE_VALIDATION_FAILED'
+      )
+    }
+    const category = (input.category ?? '').toUpperCase()
+    if (!TemplateService.CREATE_CATEGORIES.has(category)) {
+      throw new HttpError('La categoría debe ser MARKETING o UTILITY.', 422, 'TEMPLATE_VALIDATION_FAILED')
+    }
+    if (!TemplateService.CREATE_LANGUAGES.has(input.language)) {
+      throw new HttpError('El idioma debe ser es o es_MX.', 422, 'TEMPLATE_VALIDATION_FAILED')
+    }
+    const built = this.buildOrThrow(input)
+
+    const created = (await this.metaJson(
+      'POST',
+      `https://graph.facebook.com/${GRAPH_API_VERSION}/${this.deps.wabaId}/message_templates`,
+      {
+        name,
+        language: input.language,
+        category,
+        parameter_format: 'POSITIONAL',
+        allow_category_change: true,
+        components: built.components,
+      }
+    )) as { id?: string; status?: string; category?: string }
+
+    await this.fetchAndUpsertOne(created.id ?? '')
+    return { id: created.id ?? '', status: created.status ?? 'PENDING', category: created.category ?? category }
+  }
+
+  async edit(templateId: string, input: EditTemplateInput): Promise<{ id: string; status: string }> {
+    this.assertWabaConfigured()
+    const row = await this.deps.templates.findById(templateId)
+    if (!row) {
+      throw new HttpError('La plantilla no existe (sincroniza con Meta).', 404, 'TEMPLATE_NOT_FOUND')
+    }
+    if (!TemplateService.EDITABLE_STATUSES.has(row.status)) {
+      throw new HttpError(
+        `La plantilla en estatus ${row.status} no se puede editar.`,
+        403,
+        'TEMPLATE_STATUS_NOT_EDITABLE'
+      )
+    }
+    const category = (input.category ?? '').toUpperCase()
+    if (category && row.status === 'APPROVED' && category !== row.category) {
+      throw new HttpError(
+        'Una plantilla aprobada no permite cambiar de categoría.',
+        403,
+        'TEMPLATE_STATUS_NOT_EDITABLE'
+      )
+    }
+    const built = this.buildOrThrow(input)
+
+    await this.metaJson('POST', `https://graph.facebook.com/${GRAPH_API_VERSION}/${row.metaTemplateId}`, {
+      ...(category ? { category, allow_category_change: true } : {}),
+      components: built.components,
+    })
+
+    const refreshed = await this.fetchAndUpsertOne(row.metaTemplateId)
+    return { id: templateId, status: refreshed?.status ?? row.status }
+  }
+
+  async remove(templateId: string): Promise<{ deleted: true }> {
+    this.assertWabaConfigured()
+    const row = await this.deps.templates.findById(templateId)
+    if (!row) {
+      throw new HttpError('La plantilla no existe (sincroniza con Meta).', 404, 'TEMPLATE_NOT_FOUND')
+    }
+    if (row.status === 'DISABLED') {
+      throw new HttpError(
+        'Las plantillas deshabilitadas por Meta no se pueden borrar.',
+        422,
+        'TEMPLATE_DELETE_DISABLED'
+      )
+    }
+    await this.metaJson(
+      'DELETE',
+      `https://graph.facebook.com/${GRAPH_API_VERSION}/${this.deps.wabaId}/message_templates?hsm_id=${row.metaTemplateId}&name=${encodeURIComponent(row.name)}`
+    )
+    await this.deps.templates.remove(templateId)
+    return { deleted: true }
+  }
+
+  async listForManagement(): Promise<SendableTemplate[]> {
+    const rows = await this.deps.templates.listAll(this.deps.wabaId)
+    return rows.map((row) => ({
+      ...row,
+      sendSupported: this.isSendSupported(row.components),
+    }))
+  }
+
+  private assertWabaConfigured(): void {
+    if (!this.deps.wabaId) {
+      throw new HttpError(
+        'WHATSAPP_WABA_ID no configurado: no se puede operar plantillas.',
+        503,
+        'WABA_NOT_CONFIGURED'
+      )
+    }
+  }
+
+  private buildOrThrow(input: { body: string; examples?: string[]; headerText?: string | null; footerText?: string | null; buttons?: unknown[] }) {
+    try {
+      return buildTemplateComponents(
+        input as Parameters<typeof buildTemplateComponents>[0]
+      )
+    } catch (err) {
+      if (err instanceof TemplateValidationError) {
+        throw new HttpError(err.message, 422, 'TEMPLATE_VALIDATION_FAILED')
+      }
+      throw err
+    }
+  }
+
+  private async metaJson(method: 'POST' | 'DELETE', url: string, body?: unknown): Promise<unknown> {
+    const res = await fetch(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${this.deps.accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: body != null ? JSON.stringify(body) : undefined,
+    })
+    const text = await res.text()
+    if (!res.ok) throw this.manageError(res.status, text)
+    try {
+      return JSON.parse(text || '{}')
+    } catch {
+      return {}
+    }
+  }
+
+  private manageError(status: number, raw: string): HttpError {
+    let message = raw
+    let code: number | undefined
+    let subcode: number | undefined
+    let fbtrace = ''
+    try {
+      const parsed = JSON.parse(raw) as {
+        error?: {
+          message?: string
+          code?: number
+          error_subcode?: number
+          error_user_msg?: string
+          error_user_title?: string
+          fbtrace_id?: string
+        }
+      }
+      const e = parsed.error
+      if (e) {
+        message = [e.message, e.error_user_title, e.error_user_msg].filter(Boolean).join(' | ')
+        code = e.code
+        subcode = e.error_subcode
+        fbtrace = e.fbtrace_id ?? ''
+      }
+    } catch {
+      // body no-JSON
+    }
+
+    const detail = `${message} (code: ${code ?? status}${subcode != null ? ` subcode: ${subcode}` : ''}) (fbtrace: ${fbtrace}) [waba_id=${this.deps.wabaId}]`
+
+    if (subcode === 2388024) {
+      return new HttpError(
+        'Ya existe una plantilla con ese nombre en ese idioma. Usa otro nombre o elimina la existente.',
+        409,
+        'TEMPLATE_NAME_TAKEN'
+      )
+    }
+    if (message && /too many|24 hours|edited.*ago/i.test(message)) {
+      return new HttpError(
+        `Meta límita las ediciones de una plantilla aprobada a 1 cada 24 h. Intenta mañana. (${detail})`,
+        429,
+        'TEMPLATE_EDIT_QUOTA'
+      )
+    }
+    if (code === 100) {
+      return new HttpError(`Meta rechazó la operación de la plantilla: ${detail}`, 422, 'TEMPLATE_VALIDATION_FAILED')
+    }
+    return new HttpError(`No se pudo completar la operación en Meta: ${detail}`, 502, 'TEMPLATE_MANAGE_FAILED')
+  }
+
+  private async fetchAndUpsertOne(metaTemplateId: string): Promise<MessageTemplateUpsertData | null> {
+    if (!metaTemplateId) return null
+    const fields = 'name,status,category,language,parameter_format,components,quality_score,rejected_reason,id'
+    const res = await fetch(
+      `https://graph.facebook.com/${GRAPH_API_VERSION}/${metaTemplateId}?fields=${encodeURIComponent(fields)}`,
+      { headers: { Authorization: `Bearer ${this.deps.accessToken}` } }
+    )
+    if (!res.ok) return null
+    const data = (await res.json()) as MetaTemplateRow | { error?: unknown }
+    if (!('id' in data)) return null
+    const row = toUpsertRow(data as MetaTemplateRow)
+    await this.deps.templates.upsertMany(this.deps.wabaId, [row])
+    return row
+  }
+
   private syncError(status: number, raw: string): HttpError {
     let detail = raw
     try {
-      const parsed = JSON.parse(raw) as { error?: { message?: string; fbtrace_id?: string } }
-      const fbtrace = parsed.error?.fbtrace_id ?? ''
-      const message = parsed.error?.message ?? raw
-      detail = `${message} (fbtrace: ${fbtrace})`
+      const parsed = JSON.parse(raw) as {
+        error?: {
+          message?: string
+          code?: number
+          error_subcode?: number
+          error_user_msg?: string
+          fbtrace_id?: string
+          error_data?: { details?: string }
+        }
+      }
+      const e = parsed.error
+      if (e) {
+        const parts = [e.message, e.error_user_msg, e.error_data?.details].filter(
+          (p): p is string => typeof p === 'string' && p.length > 0
+        )
+        if (e.code != null) parts.push(`code: ${e.code}${e.error_subcode != null ? ` subcode: ${e.error_subcode}` : ''}`)
+        detail = `${parts.join(' | ')} (fbtrace: ${e.fbtrace_id ?? ''}) [waba_id=${this.deps.wabaId}]`
+      }
     } catch {
       // body no-JSON: se deja el crudo
     }
