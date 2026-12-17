@@ -18,8 +18,12 @@ import {
   SendMessageBodySchema,
   SendMessageResponseSchema,
   SendMediaMessageBodySchema,
+  SendTemplateMessageBodySchema,
+  TemplateListResponseSchema,
+  TemplateSyncResponseSchema,
 } from '../schemas/whatsapp.schemas'
 import { getConversationService } from '../create-conversation-service'
+import { getTemplateService } from '../create-template-service'
 
 /**
  * Endpoints de WhatsApp para la vista "Atender lead" (Fase 1, lead-attend).
@@ -34,7 +38,8 @@ import { getConversationService } from '../create-conversation-service'
 export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
   const provider = createWhatsAppProvider(getEnv().whatsapp)
   const conversations = getConversationService()
-  const controller = new WhatsAppController(conversations, provider)
+  const templateService = getTemplateService()
+  const controller = new WhatsAppController(conversations, provider, templateService)
   const realtimeController = new RealtimeController()
 
   app.setErrorHandler((error, _request, reply) => {
@@ -108,6 +113,64 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
       },
     },
     controller.sendMediaMessage
+  )
+
+  // ---------- Plantillas (design docs/plans/2026-12-15-plantillas-whatsapp-*) ----------
+
+  app.get(
+    '/templates',
+    {
+      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      schema: {
+        response: {
+          200: TemplateListResponseSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          502: ErrorResponseSchema,
+          503: ErrorResponseSchema,
+        },
+      },
+    },
+    controller.listTemplates
+  )
+
+  app.post(
+    '/templates/sync',
+    {
+      preHandler: requirePermission(PERMISSIONS.WHATSAPP_TEMPLATES_MANAGE),
+      schema: {
+        response: {
+          200: TemplateSyncResponseSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          502: ErrorResponseSchema,
+          503: ErrorResponseSchema,
+        },
+      },
+    },
+    controller.syncTemplates
+  )
+
+  app.post(
+    '/messages/template',
+    {
+      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      schema: {
+        body: SendTemplateMessageBodySchema,
+        response: {
+          201: SendMessageResponseSchema,
+          400: ErrorResponseSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          422: ErrorResponseSchema,
+          429: ErrorResponseSchema,
+          502: ErrorResponseSchema,
+        },
+      },
+    },
+    controller.sendTemplateMessage
   )
 
   app.get(

@@ -42,6 +42,10 @@ export class WhatsAppConversation {
   @Column({ type: 'timestamptz', nullable: true, name: 'last_inbound_at' })
   lastInboundAt!: Date | null
 
+  /** Ancla del candado de plantillas (envío exitoso más reciente). */
+  @Column({ type: 'timestamptz', nullable: true, name: 'last_template_sent_at' })
+  lastTemplateSentAt!: Date | null
+
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt!: Date
 

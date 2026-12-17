@@ -68,6 +68,12 @@ export const CustomerWindowSchema = Type.Object({
   remainingMs: Type.Integer({ minimum: 0 }),
 })
 
+export const TemplateLockSchema = Type.Object({
+  blocked: Type.Boolean(),
+  cooldownExpiresAt: Type.Union([Type.String(), Type.Null()]),
+  dailyRemaining: Type.Union([Type.Integer({ minimum: 0 }), Type.Null()]),
+})
+
 export const LeadDetailResponseSchema = Type.Object({
   id: Type.String(),
   folio: Type.Union([Type.String(), Type.Null()]),
@@ -92,6 +98,7 @@ export const LeadDetailResponseSchema = Type.Object({
   ]),
   conversationId: Type.Union([Type.String(), Type.Null()]),
   messagingWindow: CustomerWindowSchema,
+  templateLock: TemplateLockSchema,
   answers: Type.Array(LeadQAItemSchema),
   siblings: Type.Array(
     Type.Object({

@@ -62,6 +62,8 @@ export type ConversationData = {
   lastMessageDirection: 'inbound' | 'outbound' | null
   needsReplyClearedAt: Date | null
   lastInboundAt: Date | null
+  /** Ancla del candado de plantillas (null = nunca se envió plantilla). */
+  lastTemplateSentAt?: Date | null
 }
 
 export type MessageCreateData = {
@@ -223,6 +225,8 @@ export interface WhatsAppConversationRepositoryWidePort
   createOpen(contactId: string): Promise<ConversationData>
   clearNeedsReplyByLeadId(leadId: string): Promise<boolean>
   clearNeedsReplyByContactId(contactId: string): Promise<boolean>
+  /** Ancla del candado de plantillas: setea `last_template_sent_at`. */
+  setLastTemplateSentAt(id: string, at: Date): Promise<void>
 }
 
 export type MessageData = {
@@ -257,6 +261,8 @@ export interface WhatsAppMessageRepositoryWidePort
   ): Promise<MessageData[]>
   countInboundByConversation(conversationId: string): Promise<number>
   updateMedia(messageId: string, media: { mediaUrl: string; mediaType: string; mediaFileName?: string }): Promise<void>
+  /** Intentos de envío de plantilla desde `since` (tope global del candado). */
+  countOutboundTemplates(since: Date): Promise<number>
 }
 
 export type ListLeadsQuery = {
@@ -316,6 +322,7 @@ export type LeadDetailResponse = {
   flowState: 'active' | 'paused' | 'completed' | null
   conversationId: string | null
   messagingWindow: CustomerWindow
+  templateLock: import('../../../shared/whatsapp/template-lock').TemplateLock
   answers: LeadQAItem[]
   siblings: { campaignName: string; assignedExecutiveName: string }[]
 }

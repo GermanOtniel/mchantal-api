@@ -73,3 +73,48 @@ export const SendMediaMessageBodySchema = Type.Object(
 export const ConversationIdParamsSchema = Type.Object({
   id: Type.String({ format: 'uuid' }),
 })
+
+/** ---------- Plantillas (message templates, design 2026-12-15) ---------- */
+
+export const TemplateListItemSchema = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+  name: Type.String(),
+  language: Type.String(),
+  category: Type.String(),
+  status: Type.String(),
+  qualityScore: Type.Union([Type.String(), Type.Null()]),
+  parameterFormat: Type.String(),
+  bodyText: Type.Union([Type.String(), Type.Null()]),
+  headerText: Type.Union([Type.String(), Type.Null()]),
+  footerText: Type.Union([Type.String(), Type.Null()]),
+  buttons: Type.Union([Type.Array(Type.Unknown()), Type.Null()]),
+  variablesCount: Type.Integer(),
+  sendSupported: Type.Boolean(),
+  lastSyncedAt: Type.String({ format: 'date-time' }),
+})
+
+export const TemplateListResponseSchema = Type.Object({
+  items: Type.Array(TemplateListItemSchema),
+})
+
+export const TemplateSyncResponseSchema = Type.Object({
+  synced: Type.Integer(),
+})
+
+export const SendTemplateMessageBodySchema = Type.Object(
+  {
+    conversationId: Type.String({ format: 'uuid' }),
+    templateId: Type.String({ format: 'uuid' }),
+    /** POSITIONAL: array en orden → {{1}}, {{2}}... · NAMED: record {nombre: valor}. */
+    variables: Type.Union([
+      Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { maxItems: 10 }),
+      Type.Record(
+        Type.String({ minLength: 1, maxLength: 100 }),
+        Type.String({ minLength: 1, maxLength: 500 })
+      ),
+    ]),
+  },
+  {
+    additionalProperties: false,
+  }
+)

@@ -3,12 +3,14 @@ import { HttpError } from '../../auth/http-error'
 import { mapProviderError, WhatsAppProviderError } from '../../../shared/whatsapp/errors'
 import type { WhatsAppProvider } from '../../../shared/whatsapp/whatsapp-provider.interface'
 import type { ConversationService } from '../services/conversation.service'
+import type { TemplateService } from '../services/template.service'
 import { encodeMessageCursor } from '../repositories/whatsapp-message.repository'
 
 export class WhatsAppController {
   constructor(
     private readonly conversations: ConversationService,
-    private readonly provider: WhatsAppProvider
+    private readonly provider: WhatsAppProvider,
+    private readonly templateService?: TemplateService
   ) {}
 
   listMessages = async (
@@ -142,6 +144,115 @@ export class WhatsAppController {
       return reply.status(502).send({
         error: 'Failed to send media message',
         code: 'MEDIA_SEND_FAILED',
+      })
+    }
+  }
+
+  /**
+   * Lista del snapshot para el picker del operador (solo APPROVED y soportadas).
+   * Gated `leads.attend` (es la acción del chat).
+   */
+  listTemplates = async (_request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      if (!this.templateService) {
+        return reply.status(503).send({ error: 'Plantillas no configuradas.', code: 'TEMPLATES_UNAVAILABLE' })
+      }
+      const templates = await this.templateService.listForSend()
+      return reply.send({
+        items: templates.map((t) => ({
+          id: t.id,
+          name: t.name,
+          language: t.language,
+          category: t.category,
+          status: t.status,
+          qualityScore: t.qualityScore,
+          parameterFormat: t.parameterFormat,
+          bodyText: t.bodyText,
+          headerText: t.headerText,
+          footerText: t.footerText,
+          buttons: t.buttons,
+          variablesCount: t.variablesCount,
+          sendSupported: t.sendSupported,
+          lastSyncedAt: t.lastSyncedAt.toISOString(),
+        })),
+      })
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return reply.status(err.statusCode).send({ error: err.message, code: err.code })
+      }
+      return reply.status(502).send({
+        error: 'No se pudo listar las plantillas.',
+        code: 'TEMPLATES_LIST_FAILED',
+      })
+    }
+  }
+
+  /** Sincroniza el snapshot con Meta. Gated `whatsapp_templates.manage`. */
+  syncTemplates = async (_request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      if (!this.templateService) {
+        return reply.status(503).send({ error: 'Plantillas no configuradas.', code: 'TEMPLATES_UNAVAILABLE' })
+      }
+      const result = await this.templateService.syncFromMeta()
+      return reply.send(result)
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return reply.status(err.statusCode).send({ error: err.message, code: err.code })
+      }
+      return reply.status(502).send({
+        error: 'No se pudo sincronizar las plantillas con Meta.',
+        code: 'TEMPLATE_SYNC_FAILED',
+      })
+    }
+  }
+
+  /** Envío de plantilla (re-engagement con candado). Gated `leads.attend`. */
+  sendTemplateMessage = async (
+    request: FastifyRequest<{
+      Body: {
+        conversationId: string
+        templateId: string
+        variables: string[] | Record<string, string>
+      }
+    }>,
+    reply: FastifyReply
+  ) => {
+    const { conversationId, templateId, variables } = request.body
+    try {
+      await this.conversations.assertConversationInScope(
+        conversationId,
+        request.permissions ?? new Set<string>(),
+        request.user!.sub
+      )
+      const result = await this.conversations.sendTemplateMessage(this.provider, {
+        conversationId,
+        templateId,
+        variables,
+        actorUserId: request.user?.sub,
+      })
+      return reply.status(201).send(result)
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return reply.status(err.statusCode).send({
+          error: err.message,
+          code: err.code,
+        })
+      }
+      const mapped = mapProviderError(err)
+      if (mapped) {
+        request.log.error(
+          { metaCode: (err as WhatsAppProviderError).metaCode, fbtraceId: (err as WhatsAppProviderError).fbtraceId, err },
+          '[whatsapp] Meta rechazó el envío de plantilla'
+        )
+        return reply.status(mapped.statusCode).send({
+          error: mapped.message,
+          code: mapped.code,
+        })
+      }
+      request.log.error(err)
+      return reply.status(502).send({
+        error: 'No se pudo enviar la plantilla.',
+        code: 'WHATSAPP_TEMPLATE_SEND_FAILED',
       })
     }
   }

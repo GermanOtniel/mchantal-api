@@ -1,5 +1,7 @@
 import { ConversationService } from './services/conversation.service'
+import { getEnv } from '../../config/env'
 import { getRealtimeBus } from './realtime'
+import { getTemplateService } from './create-template-service'
 import { WhatsAppContactRepository } from './repositories/whatsapp-contact.repository'
 import { WhatsAppConversationRepository } from './repositories/whatsapp-conversation.repository'
 import { WhatsAppMessageRepository } from './repositories/whatsapp-message.repository'
@@ -54,6 +56,7 @@ export function getConversationService(): ConversationService {
       realtimeBus: getRealtimeBus(),
     })
     const campaignDocuments = new CampaignDocumentRepository()
+    const templateService = getTemplateService()
     instance = new ConversationService({
       contacts,
       conversations,
@@ -62,6 +65,8 @@ export function getConversationService(): ConversationService {
       campaignDocuments,
       flowStates,
       leadEvents: new LeadEventsRepository(),
+      templates: templateService,
+      templateConfig: getEnv().whatsapp.templates,
       flowEngine,
       realtimeBus: getRealtimeBus(),
     })

@@ -70,6 +70,7 @@ function makeDeps(over: Partial<{
       updateStatusAndMetadata: vi.fn(async () => {}),
       listByConversation: vi.fn(async () => [] as MessageData[]),
       countInboundByConversation: vi.fn(async () => 0),
+      countOutboundTemplates: vi.fn(async () => 0),
     } as WhatsAppMessageRepositoryWidePort,
     campaignLeads: { findById: vi.fn(async () => null), existsByContactIdAndAssignee: vi.fn(async () => false) } as CampaignLeadRepositoryPort,
     campaignDocuments: { create: vi.fn(), findById: vi.fn(async () => null), listActiveByCampaign: vi.fn(async () => []), updateMetaMediaId: vi.fn(async () => {}), softDelete: vi.fn(async () => {}) } as CampaignDocumentRepositoryPort,
@@ -77,6 +78,8 @@ function makeDeps(over: Partial<{
     leadEvents: { record: vi.fn(async (d: unknown) => d) } as LeadEventsRepositoryPort,
     flowEngine: { handleInbound: vi.fn(async () => {}) },
     realtimeBus: makeRealtimeBus(),
+    templates: { resolveTemplate: vi.fn(async () => null) } as unknown as import('../types/templates.types').TemplateResolverPort,
+    templateConfig: { cooldownHours: 24, dailyLimit: 5 },
     ...over,
   }
 }
@@ -964,5 +967,188 @@ describe('ConversationService.sendMediaMessage — ventana de 24 h', () => {
     } finally {
       restore()
     }
+  })
+})
+
+describe('ConversationService.sendTemplateMessage', () => {
+  const templateRow = {
+    id: 'tpl-uuid',
+    wabaId: 'waba-test',
+    metaTemplateId: '1111222233334444',
+    name: 'recordatorio_cita',
+    language: 'es',
+    category: 'UTILITY',
+    status: 'APPROVED',
+    parameterFormat: 'POSITIONAL' as const,
+    bodyText: 'Hola {{1}}, tu cita es {{2}}.',
+    headerText: null,
+    footerText: null,
+    buttons: null,
+    components: [{ type: 'BODY', text: 'Hola {{1}}, tu cita es {{2}}.' }],
+    variablesCount: 2,
+    rejectedReason: null,
+    qualityScore: 'GREEN',
+    lastSyncedAt: new Date('2026-12-15T00:00:00Z'),
+  }
+
+  function templateDeps(over: Parameters<typeof makeDeps>[0] = {}, templateOver: Partial<typeof templateRow> = {}) {
+    const defaultConversations = {
+      findById: vi.fn(async () => ({ id: 'conv1', contactId: 'ct1', contactWaId: '12345', status: 'open', leadId: null, lastMessageAt: null, lastMessageDirection: null, needsReplyClearedAt: null, lastInboundAt: hoursAgo(1), lastTemplateSentAt: null } as unknown as ConversationData)),
+      setLastTemplateSentAt: vi.fn(async () => {}),
+      touchLastMessage: vi.fn(async () => {}),
+      clearNeedsReplyByLeadId: vi.fn(async () => true),
+      findOpenByContactId: vi.fn(async () => null),
+      createOpen: vi.fn(async () => null),
+    } as unknown as WhatsAppConversationRepositoryWidePort
+    const deps = makeDeps({
+      ...over,
+      conversations: (over.conversations ?? defaultConversations) as WhatsAppConversationRepositoryWidePort,
+    })
+    const merged = { ...deps, conversations: (over.conversations ?? defaultConversations) }
+    return {
+      ...merged,
+      templates: {
+        resolveTemplate: vi.fn(async () => ({ ...templateRow, ...templateOver })),
+      },
+      templateConfig: { cooldownHours: 24, dailyLimit: 5 },
+    }
+  }
+
+  function providerMock(over: Record<string, unknown> = {}) {
+    return {
+      sendTextMessage: vi.fn(async () => ({ providerMessageId: 'x' })),
+      sendTemplateMessage: vi.fn(async () => ({ providerMessageId: 'wamid.TPL1' })),
+      ...over,
+    } as unknown as WhatsAppProvider
+  }
+
+  it('cooldown activo → 409 TEMPLATE_COOLDOWN y NO envía', async () => {
+    const deps = templateDeps({
+      conversations: {
+        findById: vi.fn(async () => ({ id: 'conv1', contactId: 'ct1', contactWaId: '12345', status: 'open', leadId: null, lastMessageAt: null, lastMessageDirection: null, needsReplyClearedAt: null, lastInboundAt: hoursAgo(48), lastTemplateSentAt: hoursAgo(2) } as ConversationData)),
+        setLastTemplateSentAt: vi.fn(async () => {}),
+        touchLastMessage: vi.fn(async () => {}),
+        clearNeedsReplyByLeadId: vi.fn(async () => true),
+        findOpenByContactId: vi.fn(async () => null),
+        createOpen: vi.fn(async () => null),
+      } as unknown as WhatsAppConversationRepositoryWidePort,
+    })
+    const svc = new ConversationService(deps)
+    const err = await svc
+      .sendTemplateMessage(providerMock(), { conversationId: 'conv1', templateId: 'tpl-uuid', variables: ['Ana', '10 am'] })
+      .catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(HttpError)
+    expect((err as HttpError).statusCode).toBe(409)
+    expect((err as HttpError).code).toBe('TEMPLATE_COOLDOWN')
+    expect(deps.templates.resolveTemplate).toHaveBeenCalledOnce()
+    expect(deps.messages.create).not.toHaveBeenCalled()
+  })
+
+  it('tope global alcanzado → 429 TEMPLATE_DAILY_LIMIT', async () => {
+    const deps = templateDeps({
+      messages: {
+        create: vi.fn(async () => ({ id: 'm', conversationId: 'conv1', direction: 'outbound', providerMessageId: 'x', type: 'text', bodyText: 'x', status: 'pending', metadata: {}, sentAt: new Date() } as MessageData)),
+        findByProviderMessageId: vi.fn(async () => null),
+        updateStatus: vi.fn(async () => {}),
+        updateStatusAndMetadata: vi.fn(async () => {}),
+        listByConversation: vi.fn(async () => []),
+        countInboundByConversation: vi.fn(async () => 0),
+        countOutboundTemplates: vi.fn(async () => 5),
+      } as unknown as WhatsAppMessageRepositoryWidePort,
+    })
+    const svc = new ConversationService(deps)
+    const err = await svc
+      .sendTemplateMessage(providerMock(), { conversationId: 'conv1', templateId: 'tpl-uuid', variables: ['Ana', '10 am'] })
+      .catch((e: unknown) => e)
+
+    expect(err).toBeInstanceOf(HttpError)
+    expect((err as HttpError).statusCode).toBe(429)
+    expect((err as HttpError).code).toBe('TEMPLATE_DAILY_LIMIT')
+  })
+
+  it('plantilla no aprobada → 422 (reenvía el error del resolver)', async () => {
+    const deps = templateDeps({}, { status: 'REJECTED' })
+    const svc = new ConversationService(deps)
+    const err = await svc
+      .sendTemplateMessage(providerMock(), { conversationId: 'conv1', templateId: 'tpl-uuid', variables: ['Ana', '10 am'] })
+      .catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(HttpError)
+    expect((err as HttpError).statusCode).toBe(422)
+    expect((err as HttpError).code).toBe('TEMPLATE_NOT_APPROVED')
+  })
+
+  it('variables insuficientes (posicional) → 400 TEMPLATE_VARIABLES_INVALID', async () => {
+    const deps = templateDeps()
+    const svc = new ConversationService(deps)
+    const err = await svc
+      .sendTemplateMessage(providerMock(), { conversationId: 'conv1', templateId: 'tpl-uuid', variables: ['Ana'] })
+      .catch((e: unknown) => e)
+    expect((err as HttpError).statusCode).toBe(400)
+    expect((err as HttpError).code).toBe('TEMPLATE_VARIABLES_INVALID')
+  })
+
+  it('éxito posicional: persiste type=template con body sustituido y metadata, setea el candado y NO limpia needs_reply', async () => {
+    const deps = templateDeps({
+      conversations: {
+        findById: vi.fn(async () => ({ id: 'conv1', contactId: 'ct1', contactWaId: '12345', status: 'open', leadId: 'lead-1', lastMessageAt: null, lastMessageDirection: null, needsReplyClearedAt: null, lastInboundAt: hoursAgo(1), lastTemplateSentAt: null } as unknown as ConversationData)),
+        setLastTemplateSentAt: vi.fn(async () => {}),
+        touchLastMessage: vi.fn(async () => {}),
+        clearNeedsReplyByLeadId: vi.fn(async () => true),
+        findOpenByContactId: vi.fn(async () => null),
+        createOpen: vi.fn(async () => null),
+      } as unknown as WhatsAppConversationRepositoryWidePort,
+    })
+    const messages = deps.messages as unknown as { create: ReturnType<typeof vi.fn> }
+    const svc = new ConversationService(deps)
+    const res = await svc.sendTemplateMessage(providerMock(), {
+      conversationId: 'conv1',
+      templateId: 'tpl-uuid',
+      variables: ['Ana', '10 am'],
+      actorUserId: 'user-1',
+    })
+
+    expect(res.providerMessageId).toBe('wamid.TPL1')
+    expect(messages.create).toHaveBeenCalledWith(expect.objectContaining({
+      conversationId: 'conv1',
+      direction: 'outbound',
+      type: 'template',
+      bodyText: 'Hola Ana, tu cita es 10 am.',
+      metadata: expect.objectContaining({ templateId: 'tpl-uuid', templateName: 'recordatorio_cita', templateCategory: 'UTILITY' }),
+    }))
+    expect(deps.conversations.setLastTemplateSentAt).toHaveBeenCalledWith('conv1', expect.any(Date))
+    expect(deps.conversations.touchLastMessage).toHaveBeenCalledWith('conv1', expect.any(Date), 'outbound')
+    expect(deps.conversations.clearNeedsReplyByLeadId).not.toHaveBeenCalled()
+    expect(deps.leadEvents.record).toHaveBeenCalledWith(expect.objectContaining({ milestoneKind: 'last_outbound', actorUserId: 'user-1' }))
+  })
+
+  it('NAMED: variables por nombre → parameter_name en el provider y body sustituido', async () => {
+    const deps = templateDeps({}, { parameterFormat: 'NAMED', bodyText: 'Hola {{first_name}}, tu cita es {{cita}}.' })
+    const svc = new ConversationService(deps)
+    const provider = providerMock()
+    await svc.sendTemplateMessage(provider, {
+      conversationId: 'conv1',
+      templateId: 'tpl-uuid',
+      variables: { first_name: 'Ana', cita: '10 am' },
+    })
+
+    const input = (provider.sendTemplateMessage as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+      bodyParameters: Array<{ parameterName?: string; text: string }>
+    }
+    expect(input.bodyParameters).toEqual([
+      { type: 'text', parameterName: 'first_name', text: 'Ana' },
+      { type: 'text', parameterName: 'cita', text: '10 am' },
+    ])
+    expect(deps.messages.create).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'template',
+      bodyText: 'Hola Ana, tu cita es 10 am.',
+    }))
+  })
+
+  it('envía aunque la ventana esté cerrada (las plantillas son legibles fuera de ventana)', async () => {
+    const deps = templateDeps()
+    const svc = new ConversationService(deps)
+    const res = await svc.sendTemplateMessage(providerMock(), { conversationId: 'conv1', templateId: 'tpl-uuid', variables: ['Ana', '10 am'] })
+    expect(res.providerMessageId).toBe('wamid.TPL1')
   })
 })
