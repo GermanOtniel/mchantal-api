@@ -10,9 +10,11 @@
 /** Fuera de la ventana de 24 h sin plantilla (re-engagement). */
 const WINDOW_CLOSED_CODES = new Set([131047, 470])
 /** El mensaje no puede entregarse: número sin WhatsApp, sin opt-in, límite marketing. */
-const UNDELIVERABLE_CODES = new Set([131026, 131049])
+const UNDELIVERABLE_CODES = new Set([131026, 131049, 131030])
 /** Token de acceso vencido o inválido. */
 const AUTH_CODES = new Set([190])
+/** Plantilla inválida al enviar: no existe, parámetros mal armados, formato. */
+const TEMPLATE_INVALID_CODES = new Set([132000, 132001, 132018])
 
 export class WhatsAppProviderError extends Error {
   readonly status: number
@@ -60,6 +62,11 @@ function metaCodeOf(err: unknown): number | undefined {
   return err instanceof WhatsAppProviderError ? err.metaCode : undefined
 }
 
+export function isTemplateInvalidError(err: unknown): boolean {
+  const code = metaCodeOf(err)
+  return code != null && TEMPLATE_INVALID_CODES.has(code)
+}
+
 export function isWindowClosedError(err: unknown): boolean {
   const code = metaCodeOf(err)
   return code != null && WINDOW_CLOSED_CODES.has(code)
@@ -94,6 +101,15 @@ export function mapProviderError(err: unknown): MappedProviderError | null {
       code: 'UNDELIVERABLE',
       message:
         'WhatsApp no pudo entregar el mensaje (número sin WhatsApp, sin opt-in o límite de mensajes de marketing).',
+    }
+  }
+
+  if (isTemplateInvalidError(err)) {
+    return {
+      statusCode: 422,
+      code: 'TEMPLATE_INVALID',
+      message:
+        'Meta rechazó la plantilla (inexistente o con parámetros inválidos). Sincroniza las plantillas y revisa las variables.',
     }
   }
 

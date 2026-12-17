@@ -14,6 +14,7 @@ export const PERMISSIONS = {
   LEADS_REASSIGN: 'leads.reassign',
   LEADS_CHANGE_STATUS: 'leads.change_status',
   ANALYTICS_READ: 'analytics.read',
+  WHATSAPP_TEMPLATES_MANAGE: 'whatsapp_templates.manage',
 } as const
 
 export type PermissionKey = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]
@@ -101,6 +102,11 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     key: PERMISSIONS.ANALYTICS_READ,
     module: 'analytics',
     description: 'Ver el dashboard de analytics (métricas globales de leads por campaña y origen)',
+  },
+  {
+    key: PERMISSIONS.WHATSAPP_TEMPLATES_MANAGE,
+    module: 'whatsapp',
+    description: 'Sincronizar y gestionar plantillas de WhatsApp',
   },
 ]
 

@@ -16,6 +16,7 @@ function toData(c: WhatsAppConversation): ConversationData {
     lastMessageDirection: c.lastMessageDirection,
     needsReplyClearedAt: c.needsReplyClearedAt,
     lastInboundAt: c.lastInboundAt,
+    lastTemplateSentAt: c.lastTemplateSentAt,
   }
 }
 
@@ -42,6 +43,7 @@ export class WhatsAppConversationRepository
       lastMessageDirection: c.lastMessageDirection,
       needsReplyClearedAt: c.needsReplyClearedAt,
       lastInboundAt: c.lastInboundAt,
+      lastTemplateSentAt: c.lastTemplateSentAt,
     }
   }
 
@@ -74,6 +76,7 @@ export class WhatsAppConversationRepository
       lastMessageDirection: c.lastMessageDirection,
       needsReplyClearedAt: c.needsReplyClearedAt,
       lastInboundAt: c.lastInboundAt,
+      lastTemplateSentAt: c.lastTemplateSentAt,
     }
   }
 
@@ -101,6 +104,16 @@ export class WhatsAppConversationRepository
         WHERE "id" = $3`,
       [at, direction, id]
     )
+  }
+
+  /**
+   * Ancla del candado de plantillas: la hora del último envío de plantilla
+   * exitoso hacia la conversación. Se setea SIEMPRE con el envío más nuevo
+   * (a diferencia de la ventana, aquí lo nuevo manda sin GREATEST: una re-
+   * inscripción manual limpia... no, no lo limpia: solo se setea con éxito).
+   */
+  async setLastTemplateSentAt(id: string, at: Date): Promise<void> {
+    await this.repo.update({ id }, { lastTemplateSentAt: at })
   }
 
   async clearNeedsReplyByLeadId(leadId: string): Promise<boolean> {

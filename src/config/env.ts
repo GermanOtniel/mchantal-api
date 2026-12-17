@@ -35,6 +35,8 @@ export type AppEnv = {
     meta: { accessToken: string; phoneNumberId: string; appSecret: string }
     verifyToken: string
     businessPhoneNumberE164: string
+    /** Snapshot de plantillas: WABA + candado de costo. */
+    templates: { wabaId: string; cooldownHours: number; dailyLimit: number }
   }
 }
 
@@ -63,6 +65,11 @@ export function getEnv(): AppEnv {
       },
       verifyToken: optional('WHATSAPP_VERIFY_TOKEN', ''),
       businessPhoneNumberE164: optional('WHATSAPP_BUSINESS_PHONE_E164', ''),
+      templates: {
+        wabaId: optional('WHATSAPP_WABA_ID', ''),
+        cooldownHours: optionalInt('WHATSAPP_TEMPLATE_COOLDOWN_HOURS', 24),
+        dailyLimit: optionalInt('WHATSAPP_TEMPLATE_DAILY_LIMIT', 5),
+      },
     },
   }
   return cached

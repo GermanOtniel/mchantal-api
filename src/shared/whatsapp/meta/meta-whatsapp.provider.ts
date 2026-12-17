@@ -8,6 +8,8 @@ import type {
   SendListMessageResult,
   SendMediaMessageInput,
   SendMediaMessageResult,
+  SendTemplateMessageInput,
+  SendTemplateMessageResult,
   SendTextMessageInput,
   SendTextMessageResult,
   UploadMediaInput,
@@ -18,7 +20,7 @@ import type { WebhookHeaders, WhatsAppProvider } from '../whatsapp-provider.inte
 import { WhatsAppProviderError, parseMetaErrorPayload } from '../errors'
 import { parseMetaInboundPayload } from './meta-webhook.parser'
 
-const GRAPH_API_VERSION = 'v21.0'
+const GRAPH_API_VERSION = 'v23.0'
 
 export type WhatsAppEnv = AppEnv['whatsapp']
 
@@ -128,6 +130,39 @@ export class MetaWhatsAppProvider implements WhatsAppProvider {
       to: input.toWaId,
       type: input.mediaType,
       [input.mediaType]: mediaObj,
+    }
+    return this.sendMessage(url, payload)
+  }
+
+  /**
+   * Envío de plantilla (message templates). Requiere status APPROVED en Meta y
+   * el `language.code` EXACTO con el que se creó la plantilla (`es` ≠ `es_MX`).
+   * Fuera de la ventana este es el único tipo que Meta acepta (131047), pero el
+   * guard de ventana del service no aplica aquí (las plantillas son legales
+   * en cualquier estado de la ventana). Ver design
+   * docs/plans/2026-12-15-plantillas-whatsapp-design.md.
+   */
+  async sendTemplateMessage(input: SendTemplateMessageInput): Promise<SendTemplateMessageResult> {
+    const url = `https://graph.facebook.com/${GRAPH_API_VERSION}/${this.env.meta.phoneNumberId}/messages`
+    const payload = {
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: input.toWaId,
+      type: 'template',
+      template: {
+        name: input.name,
+        language: { code: input.language },
+        components: [
+          {
+            type: 'body',
+            parameters: input.bodyParameters.map((p) =>
+              p.parameterName != null
+                ? { type: 'text', parameter_name: p.parameterName, text: p.text }
+                : { type: 'text', text: p.text }
+            ),
+          },
+        ],
+      },
     }
     return this.sendMessage(url, payload)
   }

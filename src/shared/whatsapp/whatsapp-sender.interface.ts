@@ -5,6 +5,8 @@ import type {
   SendListMessageResult,
   SendMediaMessageInput,
   SendMediaMessageResult,
+  SendTemplateMessageInput,
+  SendTemplateMessageResult,
   SendTextMessageInput,
   SendTextMessageResult,
 } from './types/outbound.types'
@@ -20,4 +22,5 @@ export interface WhatsAppSender {
   ): Promise<SendInteractiveButtonsResult>
   sendMediaMessage(input: SendMediaMessageInput): Promise<SendMediaMessageResult>
   sendListMessage(input: SendListMessageInput): Promise<SendListMessageResult>
+  sendTemplateMessage(input: SendTemplateMessageInput): Promise<SendTemplateMessageResult>
 }

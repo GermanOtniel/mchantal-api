@@ -1,5 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { jwtAuthHook } from '../../../shared/auth/jwt-auth.hook'
+import { getEnv } from '../../../config/env'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import {
   loadPermissionsHook,
@@ -9,6 +10,7 @@ import { LeadsController } from '../controllers/leads.controller'
 import { LeadsService } from '../services/leads.service'
 import { CampaignLeadRepository } from '../repositories/campaign-lead.repository'
 import { WhatsAppConversationRepository } from '../../whatsapp/repositories/whatsapp-conversation.repository'
+import { WhatsAppMessageRepository } from '../../whatsapp/repositories/whatsapp-message.repository'
 import { WhatsAppContactRepository } from '../../whatsapp/repositories/whatsapp-contact.repository'
 import { CampaignRepository } from '../../campaigns/repositories/campaign.repository'
 import { ExecutiveRepository } from '../../executives/repositories/executive.repository'
@@ -31,6 +33,7 @@ import {
 const PAGE_SIZE = 50
 
 export const leadsPlugin: FastifyPluginAsyncTypebox = async (app) => {
+  const env = getEnv()
   const service = new LeadsService(
     new CampaignLeadRepository(),
     new WhatsAppConversationRepository(),
@@ -40,7 +43,12 @@ export const leadsPlugin: FastifyPluginAsyncTypebox = async (app) => {
     new MatcherDictionaryRepository(),
     new WhatsAppContactRepository(),
     new LeadEventsRepository(),
-    PAGE_SIZE
+    PAGE_SIZE,
+    {
+      cooldownHours: env.whatsapp.templates.cooldownHours,
+      dailyLimit: env.whatsapp.templates.dailyLimit,
+      countOutboundTemplates: (since) => new WhatsAppMessageRepository().countOutboundTemplates(since),
+    }
   )
   const controller = new LeadsController(service)
 
