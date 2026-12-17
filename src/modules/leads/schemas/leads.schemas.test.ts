@@ -28,6 +28,11 @@ const basePayload = {
     expiresAt: '2026-01-02T00:00:00.000Z',
     remainingMs: 86_400_000,
   },
+  templateLock: {
+    blocked: false,
+    cooldownExpiresAt: null,
+    dailyRemaining: null,
+  },
   answers: [],
 }
 

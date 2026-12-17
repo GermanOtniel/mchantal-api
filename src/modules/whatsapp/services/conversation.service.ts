@@ -20,6 +20,8 @@ import type { CampaignDocumentRepositoryPort } from '../../campaigns/types/campa
 import { uploadBuffer } from '../../../shared/storage/cloudinary-client'
 import { computeCustomerWindow, isFreeFormBlocked } from '../../../shared/whatsapp/customer-window'
 import { isUndeliverableError, isWindowClosedError } from '../../../shared/whatsapp/errors'
+import { bodyPlaceholders, substituteBodyParameters } from '../../../shared/whatsapp/templates'
+import type { TemplateResolverPort } from '../types/templates.types'
 import { HttpError } from '../../auth/http-error'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import type { RealtimeBus } from '../realtime/realtime-bus'
@@ -52,6 +54,10 @@ export type ConversationServiceDeps = {
   campaignDocuments: CampaignDocumentRepositoryPort
   flowStates: LeadFlowStateRepositoryPort
   leadEvents: LeadEventsRepositoryPort
+  /** Snapshot de plantillas: guard del envío (404/422). */
+  templates: TemplateResolverPort
+  /** Candado de costo de plantillas. */
+  templateConfig: { cooldownHours: number; dailyLimit: number }
   flowEngine?: {
     handleInbound(sender: WhatsAppSender, ctx: InboundFlowContext): Promise<void>
   }
@@ -508,6 +514,169 @@ export class ConversationService {
       }
     } catch (err) {
       console.error('[conversation] best-effort post-media-send side-effects failed', err)
+    }
+
+    return { providerMessageId: result.providerMessageId, conversationId: conversation.id }
+  }
+
+  /**
+   * Envío de plantilla (re-engagement) con candado de costo:
+   *  1) guard del snapshot: existe + APPROVED (404/422 en el resolver),
+   *  2) cooldown por conversación (`last_template_sent_at` + cooldownHours → 409),
+   *  3) tope global: intentos de template en las últimas 24 h ≥ dailyLimit → 429,
+   *  4) envío a Meta y persist type='template' con metadata de la plantilla.
+   * NO bloquea por ventana (las plantillas son legales fuera de ella) y NO
+   * limpia `needs_reply` (una plantilla no contesta el inbound pendiente).
+   * Sí pausa el flowState activo (el operador tomó la conversación).
+   */
+  async sendTemplateMessage(
+    provider: WhatsAppProvider,
+    input: {
+      conversationId: string
+      templateId: string
+      variables: string[] | Record<string, string>
+      actorUserId?: string
+    }
+  ): Promise<{ providerMessageId: string; conversationId: string }> {
+    const conversation = await this.deps.conversations.findById(input.conversationId)
+    if (!conversation) {
+      throw new HttpError('Conversation not found', 404, 'CONVERSATION_NOT_FOUND')
+    }
+
+    const template = await this.deps.templates.resolveTemplate(input.templateId)
+    // Defensa en profundidad: el resolver yaValida, pero el service no confía
+    // en mocks/repos alternativos (regla: nunca depender de una sola capa).
+    if (template.status !== 'APPROVED') {
+      throw new HttpError(
+        'La plantilla no está aprobada por Meta y no se puede enviar.',
+        422,
+        'TEMPLATE_NOT_APPROVED'
+      )
+    }
+
+    const now = new Date()
+    const cooldownMs = this.deps.templateConfig.cooldownHours * 60 * 60 * 1000
+    if (conversation.lastTemplateSentAt) {
+      const expiresAt = new Date(conversation.lastTemplateSentAt.getTime() + cooldownMs)
+      if (now < expiresAt) {
+        const remaining = expiresAt.getTime() - now.getTime()
+        let hours = Math.floor(remaining / 3_600_000)
+        let minutes = Math.floor((remaining % 3_600_000) / 60_000)
+        if (minutes === 60) {
+          hours += 1
+          minutes = 0
+        }
+        throw new HttpError(
+          `Este lead ya recibió una plantilla hace poco: podrás enviarle otra en ${hours} h ${minutes} min (cada plantilla fuera de ventana tiene costo).`,
+          409,
+          'TEMPLATE_COOLDOWN'
+        )
+      }
+    }
+
+    const sentLast24h = await this.deps.messages.countOutboundTemplates(
+      new Date(now.getTime() - 24 * 60 * 60 * 1000)
+    )
+    if (sentLast24h >= this.deps.templateConfig.dailyLimit) {
+      throw new HttpError(
+        `Se alcanzó el tope diario de plantillas (${this.deps.templateConfig.dailyLimit} en las últimas 24 h) para controlar el costo de Meta. Intenta más tarde.`,
+        429,
+        'TEMPLATE_DAILY_LIMIT'
+      )
+    }
+
+    const placeholders = bodyPlaceholders(template.bodyText)
+    const isNamed = String(template.parameterFormat).toUpperCase() === 'NAMED'
+    if (isNamed) {
+      const record = input.variables as Record<string, string>
+      const missing = placeholders.filter(
+        (name) => !(name in record) || String(record[name]).trim() === ''
+      )
+      if (missing.length > 0) {
+        throw new HttpError(
+          `Faltan variables de la plantilla: ${missing.join(', ')}`,
+          400,
+          'TEMPLATE_VARIABLES_INVALID'
+        )
+      }
+    } else {
+      const values = input.variables as string[]
+      if (values.length !== placeholders.length || values.some((v) => String(v).trim() === '')) {
+        throw new HttpError(
+          `La plantilla requiere ${placeholders.length} variable(s) en orden y no vacías.`,
+          400,
+          'TEMPLATE_VARIABLES_INVALID'
+        )
+      }
+    }
+    const substituted = substituteBodyParameters(template.bodyText, template.parameterFormat, input.variables)
+    if (substituted == null) {
+      throw new HttpError('Variables de plantilla inválidas.', 400, 'TEMPLATE_VARIABLES_INVALID')
+    }
+    const bodyParameters = placeholders.map((token, index) =>
+      isNamed
+        ? { type: 'text' as const, parameterName: token, text: String((input.variables as Record<string, string>)[token]) }
+        : { type: 'text' as const, text: String((input.variables as string[])[index]) }
+    )
+
+    const result = await provider.sendTemplateMessage({
+      toWaId: conversation.contactWaId,
+      name: template.name,
+      language: template.language,
+      bodyParameters,
+    })
+
+    const sentAt = new Date()
+    const savedMessage = await this.deps.messages.create({
+      conversationId: conversation.id,
+      direction: 'outbound',
+      providerMessageId: result.providerMessageId,
+      type: 'template',
+      bodyText: substituted,
+      status: 'pending',
+      sentAt,
+      metadata: {
+        templateId: template.id,
+        templateName: template.name,
+        templateLanguage: template.language,
+        templateCategory: template.category,
+      },
+    })
+
+    await this.deps.conversations.setLastTemplateSentAt(conversation.id, sentAt)
+    await this.deps.conversations.touchLastMessage(conversation.id, sentAt, 'outbound')
+
+    // best-effort side-effects: igual que el envío manual, PERO sin limpiar
+    // needs_reply (la plantilla no contesta el inbound pendiente). Un fallo aquí
+    // NO debe fallar la respuesta: el envío ya ocurrió y reintentar duplicaría.
+    try {
+      this.deps.realtimeBus?.publish({
+        type: 'message.created',
+        payload: {
+          conversationId: conversation.id,
+          message: toMessagePayload(savedMessage, conversation.leadId, null),
+        },
+      })
+      this.publishConversationUpdated(conversation.id, conversation.leadId, null, conversation.contactWaId, sentAt, 'outbound', conversation.lastInboundAt, conversation.needsReplyClearedAt)
+
+      const leadId = conversation.leadId
+      if (leadId) {
+        await this.deps.leadEvents.record({
+          leadId,
+          type: 'message_milestone',
+          fromValue: null,
+          toValue: null,
+          reason: null,
+          milestoneKind: 'last_outbound',
+          actorUserId: input.actorUserId ?? null,
+        })
+        const flowState = await this.deps.flowStates.findByCampaignLeadId(leadId)
+        if (flowState && flowState.status === 'active') {
+          await this.deps.flowStates.save({ ...flowState, status: 'paused' })
+        }
+      }
+    } catch (err) {
+      console.error('[conversation] best-effort post-template-send side-effects failed', err)
     }
 
     return { providerMessageId: result.providerMessageId, conversationId: conversation.id }

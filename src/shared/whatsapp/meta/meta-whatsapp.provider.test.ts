@@ -133,7 +133,7 @@ describe('MetaWhatsAppProvider — sendListMessage', () => {
     expect(result.providerMessageId).toBe('msg-list-1')
 
     const callArgs = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
-    expect(callArgs[0]).toBe('https://graph.facebook.com/v21.0/123456789/messages')
+    expect(callArgs[0]).toBe('https://graph.facebook.com/v23.0/123456789/messages')
     expect(callArgs[1].method).toBe('POST')
     expect(callArgs[1].headers).toEqual({
       Authorization: 'Bearer test-token',
@@ -282,5 +282,102 @@ describe('MetaWhatsAppProvider — errores tipados de Meta', () => {
     expect(err.status).toBe(502)
     expect(err.metaCode).toBeUndefined()
     expect(isWindowClosedError(err)).toBe(false)
+  })
+})
+
+describe('MetaWhatsAppProvider — sendTemplateMessage', () => {
+  let restore: () => void
+
+  beforeEach(() => {
+    restore = () => {}
+  })
+
+  afterEach(() => {
+    restore()
+  })
+
+  it('posicional: type=template con components body y parameters {{1}}', async () => {
+    restore = mockFetch([{ status: 200, json: { messages: [{ id: 'wamid.T1' }] } }])
+    const provider = new MetaWhatsAppProvider(mockEnv as never)
+    const result = await provider.sendTemplateMessage({
+      toWaId: '5215500000000',
+      name: 'recordatorio_cita',
+      language: 'es',
+      bodyParameters: [
+        { type: 'text', text: 'Ana' },
+        { type: 'text', text: '15 de enero' },
+      ],
+    })
+
+    expect(result.providerMessageId).toBe('wamid.T1')
+    const callArgs = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(callArgs[0]).toBe('https://graph.facebook.com/v23.0/123456789/messages')
+    expect(JSON.parse(callArgs[1].body)).toEqual({
+      messaging_product: 'whatsapp',
+      recipient_type: 'individual',
+      to: '5215500000000',
+      type: 'template',
+      template: {
+        name: 'recordatorio_cita',
+        language: { code: 'es' },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: 'Ana' },
+              { type: 'text', text: '15 de enero' },
+            ],
+          },
+        ],
+      },
+    })
+  })
+
+  it('NAMED: parameters con parameter_name', async () => {
+    restore = mockFetch([{ status: 200, json: { messages: [{ id: 'wamid.T2' }] } }])
+    const provider = new MetaWhatsAppProvider(mockEnv as never)
+    await provider.sendTemplateMessage({
+      toWaId: '5215500000000',
+      name: 'seguimiento_cliente',
+      language: 'es_MX',
+      bodyParameters: [
+        { type: 'text', parameterName: 'first_name', text: 'María' },
+        { type: 'text', parameterName: 'appointment_date', text: '20-01' },
+      ],
+    })
+
+    const callArgs = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    const parsed = JSON.parse(callArgs[1].body) as {
+      template: { language: { code: string }; components: Array<{ parameters: unknown[] }> }
+    }
+    expect(parsed.template.language.code).toBe('es_MX')
+    expect(parsed.template.components[0].parameters).toEqual([
+      { type: 'text', parameter_name: 'first_name', text: 'María' },
+      { type: 'text', parameter_name: 'appointment_date', text: '20-01' },
+    ])
+  })
+
+  it('132001 (plantilla no existe) → WhatsAppProviderError con metaCode', async () => {
+    restore = mockFetch([
+      {
+        status: 404,
+        text: JSON.stringify({
+          error: { message: 'Unknown template', code: 132001, fbtrace_id: 't-x' },
+        }),
+      },
+    ])
+    const provider = new MetaWhatsAppProvider(mockEnv as never)
+    const err = (await provider
+      .sendTemplateMessage({
+        toWaId: '5215500000000',
+        name: 'no_existe',
+        language: 'es',
+        bodyParameters: [],
+      })
+      .catch((e: unknown) => e)) as WhatsAppProviderError
+
+    expect(err).toBeInstanceOf(WhatsAppProviderError)
+    expect(err.status).toBe(404)
+    expect(err.metaCode).toBe(132001)
   })
 })

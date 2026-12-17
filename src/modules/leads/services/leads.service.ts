@@ -1,6 +1,7 @@
 import { HttpError } from '../../auth/http-error'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import { computeCustomerWindow } from '../../../shared/whatsapp/customer-window'
+import { computeTemplateLock } from '../../../shared/whatsapp/template-lock'
 import { LEAD_STATUSES } from '../types/leads.types'
 import type {
   CampaignLeadRepositoryPort,
@@ -71,6 +72,11 @@ export class LeadsService {
     private readonly contacts: WhatsAppContactRepositoryPort,
     private readonly leadEvents: LeadEventsRepositoryPort,
     private readonly pageSize: number,
+    private readonly templateUsage?: {
+      cooldownHours: number
+      dailyLimit: number
+      countOutboundTemplates(since: Date): Promise<number>
+    }
   ) {}
 
   async listLeads(input: {
@@ -287,6 +293,11 @@ export class LeadsService {
       flowState: flowState?.status ?? null,
       conversationId: conversation?.id ?? null,
       messagingWindow: computeCustomerWindow(conversation?.lastInboundAt ?? null),
+      templateLock: await computeTemplateLock(conversation?.lastTemplateSentAt ?? null, {
+        cooldownHours: this.templateUsage?.cooldownHours ?? 24,
+        dailyLimit: this.templateUsage?.dailyLimit ?? null,
+        countOutboundTemplates: this.templateUsage?.countOutboundTemplates,
+      }),
       answers: qa,
       siblings,
     }

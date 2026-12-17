@@ -1,3 +1,4 @@
+import { MoreThanOrEqual } from 'typeorm'
 import { AppDataSource } from '../../../database/data-source'
 import { WhatsAppMessage } from '../../../entities/whatsapp/whatsapp-message.entity'
 import type {
@@ -110,5 +111,17 @@ export class WhatsAppMessageRepository implements WhatsAppMessageRepositoryWideP
 
   async countInboundByConversation(conversationId: string): Promise<number> {
     return this.repo.count({ where: { conversationId, direction: 'inbound' } })
+  }
+
+  /**
+   * Intentos de envío de plantilla desde `since` (para el tope global del
+   * candado). Cuenta TODOS los outbound type='template' aunque Meta los
+   * marque `failed` después: es un tope preventivo de costo, y conservador
+   * (un reintentó fallido consume cupo).
+   */
+  async countOutboundTemplates(since: Date): Promise<number> {
+    return this.repo.count({
+      where: { direction: 'outbound', type: 'template', sentAt: MoreThanOrEqual(since) },
+    })
   }
 }
