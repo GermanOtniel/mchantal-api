@@ -39,9 +39,33 @@ export interface MessageTemplateRepositoryPort {
   upsertMany(wabaId: string, rows: MessageTemplateUpsertData[]): Promise<number>
   findById(id: string): Promise<MessageTemplateData | null>
   listApproved(wabaId: string): Promise<MessageTemplateData[]>
+  /** Vista de gestión: todas las plantillas del waba, cualquier estatus. */
+  listAll(wabaId: string): Promise<MessageTemplateData[]>
+  /** Baja local tras DELETE en Meta. */
+  remove(id: string): Promise<void>
 }
 
 /** Guard del envío (lo implementa TemplateService). 404/422 según estado. */
 export interface TemplateResolverPort {
   resolveTemplate(templateId: string): Promise<MessageTemplateData>
+}
+
+export type TemplateButtonSpec =
+  | { type: 'URL'; text: string; url: string }
+  | { type: 'PHONE_NUMBER'; text: string; phone_number: string }
+  | { type: 'QUICK_REPLY'; text: string }
+
+export type CreateTemplateInput = {
+  name: string
+  category: string
+  language: string
+  body: string
+  examples: string[]
+  headerText?: string | null
+  footerText?: string | null
+  buttons?: TemplateButtonSpec[]
+}
+
+export type EditTemplateInput = Omit<CreateTemplateInput, 'name' | 'language'> & {
+  category?: string
 }
