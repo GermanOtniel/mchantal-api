@@ -99,6 +99,16 @@ export const LeadDetailResponseSchema = Type.Object({
   conversationId: Type.Union([Type.String(), Type.Null()]),
   messagingWindow: CustomerWindowSchema,
   templateLock: TemplateLockSchema,
+  messageStats: Type.Union([
+    Type.Object({
+      outboundSent: Type.Integer(),
+      delivered: Type.Integer(),
+      charged: Type.Integer(),
+      templatesSent: Type.Integer(),
+      templateSpendMxn: Type.Number(),
+    }),
+    Type.Null(),
+  ]),
   answers: Type.Array(LeadQAItemSchema),
   siblings: Type.Array(
     Type.Object({

@@ -8,6 +8,7 @@ import {
 } from '../../../shared/rbac/rbac.hooks'
 import { LeadsController } from '../controllers/leads.controller'
 import { LeadsService } from '../services/leads.service'
+import { WhatsappUsageService } from '../../analytics/services/whatsapp-usage.service'
 import { CampaignLeadRepository } from '../repositories/campaign-lead.repository'
 import { WhatsAppConversationRepository } from '../../whatsapp/repositories/whatsapp-conversation.repository'
 import { WhatsAppMessageRepository } from '../../whatsapp/repositories/whatsapp-message.repository'
@@ -48,6 +49,9 @@ export const leadsPlugin: FastifyPluginAsyncTypebox = async (app) => {
       cooldownHours: env.whatsapp.templates.cooldownHours,
       dailyLimit: env.whatsapp.templates.dailyLimit,
       countOutboundTemplates: (since) => new WhatsAppMessageRepository().countOutboundTemplates(since),
+    },
+    {
+      conversationStats: (conversationId) => new WhatsappUsageService().conversationStats(conversationId),
     }
   )
   const controller = new LeadsController(service)
