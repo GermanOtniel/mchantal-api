@@ -5,6 +5,7 @@ import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import {
   loadPermissionsHook,
   requirePermission,
+  requireAllPermissions,
 } from '../../../shared/rbac/rbac.hooks'
 import { createWhatsAppProvider } from '../../../shared/whatsapp/create-whatsapp-provider'
 import { HttpError } from '../../auth/http-error'
@@ -14,13 +15,19 @@ import {
   ConversationIdParamsSchema,
   ErrorResponseSchema,
   ListMessagesQuerySchema,
+  ListTemplatesQuerySchema,
   MessagesListResponseSchema,
   SendMessageBodySchema,
   SendMessageResponseSchema,
   SendMediaMessageBodySchema,
   SendTemplateMessageBodySchema,
   TemplateListResponseSchema,
+  TemplateManageResultSchema,
   TemplateSyncResponseSchema,
+  TemplateDeleteResultSchema,
+  TemplateIdParamsSchema,
+  CreateTemplateBodySchema,
+  EditTemplateBodySchema,
 } from '../schemas/whatsapp.schemas'
 import { getConversationService } from '../create-conversation-service'
 import { getTemplateService } from '../create-template-service'
@@ -120,8 +127,12 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
   app.get(
     '/templates',
     {
-      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      preHandler: [
+        requirePermission(PERMISSIONS.LEADS_ATTEND),
+        requireAllPermissions(PERMISSIONS.WHATSAPP_TEMPLATES_SEND),
+      ],
       schema: {
+        querystring: ListTemplatesQuerySchema,
         response: {
           200: TemplateListResponseSchema,
           401: ErrorResponseSchema,
@@ -132,6 +143,67 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
       },
     },
     controller.listTemplates
+  )
+
+  app.post(
+    '/templates',
+    {
+      preHandler: requirePermission(PERMISSIONS.WHATSAPP_TEMPLATES_MANAGE),
+      schema: {
+        body: CreateTemplateBodySchema,
+        response: {
+          201: TemplateManageResultSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          409: ErrorResponseSchema,
+          422: ErrorResponseSchema,
+          429: ErrorResponseSchema,
+          502: ErrorResponseSchema,
+          503: ErrorResponseSchema,
+        },
+      },
+    },
+    controller.createTemplate
+  )
+
+  app.post(
+    '/templates/:id',
+    {
+      preHandler: requirePermission(PERMISSIONS.WHATSAPP_TEMPLATES_MANAGE),
+      schema: {
+        params: TemplateIdParamsSchema,
+        body: EditTemplateBodySchema,
+        response: {
+          200: TemplateManageResultSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          422: ErrorResponseSchema,
+          429: ErrorResponseSchema,
+          502: ErrorResponseSchema,
+        },
+      },
+    },
+    controller.editTemplate
+  )
+
+  app.delete(
+    '/templates/:id',
+    {
+      preHandler: requirePermission(PERMISSIONS.WHATSAPP_TEMPLATES_MANAGE),
+      schema: {
+        params: TemplateIdParamsSchema,
+        response: {
+          200: TemplateDeleteResultSchema,
+          401: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          422: ErrorResponseSchema,
+          502: ErrorResponseSchema,
+        },
+      },
+    },
+    controller.deleteTemplate
   )
 
   app.post(
@@ -154,7 +226,10 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
   app.post(
     '/messages/template',
     {
-      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      preHandler: [
+        requirePermission(PERMISSIONS.LEADS_ATTEND),
+        requireAllPermissions(PERMISSIONS.WHATSAPP_TEMPLATES_SEND),
+      ],
       schema: {
         body: SendTemplateMessageBodySchema,
         response: {

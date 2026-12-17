@@ -39,4 +39,17 @@ export function requireAnyPermission(...keys: string[]) {
   return requirePermission(...keys)
 }
 
+/** TODOS los permisos indicados (AND lógico). */
+export function requireAllPermissions(...keys: string[]) {
+  return async (request: FastifyRequest, _reply: FastifyReply): Promise<void> => {
+    if (!request.permissions) {
+      throw new HttpError('Forbidden', 403, 'FORBIDDEN')
+    }
+    const allowed = keys.every((key) => request.permissions!.has(key))
+    if (!allowed) {
+      throw new HttpError('Forbidden', 403, 'FORBIDDEN')
+    }
+  }
+}
+
 export { permissionService }
