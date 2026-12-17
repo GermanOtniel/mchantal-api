@@ -273,7 +273,20 @@ export class ConversationService {
     )
     if (!existing) return
 
-    if (status.status === 'failed' && status.errorMessage) {
+    // Fase 3: si el webhook trae la clasificación de costo de Meta, persistirla
+    // SIEMPRE (delivered/read y failed): metadata.pricing = {billable, type,
+    // category, subtype}. Sin pricing, comportamiento anterior.
+    if (status.pricing) {
+      const metadata: Record<string, unknown> = { ...existing.metadata, pricing: status.pricing }
+      if (status.status === 'failed' && status.errorMessage) {
+        metadata.error = status.errorMessage
+      }
+      await this.deps.messages.updateStatusAndMetadata(
+        status.providerMessageId,
+        status.status,
+        metadata
+      )
+    } else if (status.status === 'failed' && status.errorMessage) {
       await this.deps.messages.updateStatusAndMetadata(
         status.providerMessageId,
         status.status,

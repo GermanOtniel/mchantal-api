@@ -147,6 +147,15 @@ function mkSvc(over: {
     dailyLimit: number
     countOutboundTemplates(since: Date): Promise<number>
   }
+  whatsappUsage?: {
+    conversationStats(conversationId: string): Promise<{
+      outboundSent: number
+      delivered: number
+      charged: number
+      templatesSent: number
+      templateSpendMxn: number
+    }>
+  }
 } = {}): LeadsService {
   return new LeadsService(
     over.leadsRepo ?? mkLeadsRepo(),
@@ -159,6 +168,7 @@ function mkSvc(over: {
     over.leadEvents ?? mkLeadEventsRepo(),
     PAGE_SIZE,
     over.templateUsage,
+    over.whatsappUsage,
   )
 }
 
@@ -499,6 +509,31 @@ describe('LeadsService.getLead', () => {
     const leadsRepo = mkLeadsRepo({ findById: vi.fn(async () => leadData({ assignedExecutiveId: 'u2' })) })
     const svc = mkSvc({ leadsRepo })
     await expect(svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND), userId: 'u1', leadId: 'l1' })).rejects.toMatchObject({ statusCode: 404, code: 'LEAD_NOT_FOUND' })
+  })
+
+  it('con whatsappUsage → messageStats por conversación', async () => {
+    const conversationStats = vi.fn(async () => ({
+      outboundSent: 9, delivered: 8, charged: 2, templatesSent: 2, templateSpendMxn: 1.46,
+    }))
+    const convRepo = mkConvRepo({
+      findOpenByContactId: vi.fn(async () => ({
+        id: 'conv-1', contactId: 'ct-1', contactWaId: 'w', status: 'open', leadId: 'l1',
+        lastMessageAt: null, lastMessageDirection: null, needsReplyClearedAt: null,
+        lastInboundAt: null,
+      })),
+    })
+    const svc = mkSvc({ convRepo, whatsappUsage: { conversationStats } })
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+    expect(res.messageStats).toEqual({
+      outboundSent: 9, delivered: 8, charged: 2, templatesSent: 2, templateSpendMxn: 1.46,
+    })
+    expect(conversationStats).toHaveBeenCalledWith('conv-1')
+  })
+
+  it('sin whatsappUsage (tests antiguos) → messageStats null', async () => {
+    const svc = mkSvc()
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+    expect(res.messageStats).toBeNull()
   })
 
   it('Q&A con text_input → resuelve label del diccionario (cacheado), en orden de conversación', async () => {

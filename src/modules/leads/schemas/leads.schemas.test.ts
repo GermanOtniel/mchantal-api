@@ -34,6 +34,7 @@ const basePayload = {
     dailyRemaining: null,
   },
   answers: [],
+  messageStats: null,
 }
 
 describe('LeadDetailResponseSchema — siblings', () => {

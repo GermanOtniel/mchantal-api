@@ -77,3 +77,49 @@ export const CampaignChartsQuerySchema = Type.Object({
   from: Type.Optional(Type.String()),
   to: Type.Optional(Type.String()),
 })
+/* ─── Contadores de costo WhatsApp (Fase 3) ─────────────────────────────── */
+
+export const WhatsappUsageQuerySchema = Type.Object({
+  month: Type.Optional(Type.String({ pattern: '^\d{4}-\d{2}$' })),
+  from: Type.Optional(Type.String({ pattern: '^\d{4}-\d{2}-\d{2}$' })),
+  to: Type.Optional(Type.String({ pattern: '^\d{4}-\d{2}-\d{2}$' })),
+})
+
+export const WhatsappCategorySpendSchema = Type.Object({
+  category: Type.String(),
+  count: Type.Integer(),
+  mxn: Type.Union([Type.Number(), Type.Null()]),
+})
+
+export const WhatsappUsageResponseSchema = Type.Object({
+  period: Type.Object({ from: Type.String(), to: Type.String() }),
+  outbound: Type.Object({
+    sent: Type.Integer(),
+    delivered: Type.Integer(),
+    charged: Type.Integer(),
+    free: Type.Integer(),
+    unclassified: Type.Integer(),
+  }),
+  templates: Type.Object({
+    sent: Type.Integer(),
+    delivered: Type.Integer(),
+    charged: Type.Integer(),
+  }),
+  spendEstimate: Type.Object({
+    mxn: Type.Number(),
+    byCategory: Type.Array(WhatsappCategorySpendSchema),
+  }),
+})
+
+export const WhatsappMetaUsageResponseSchema = Type.Object({
+  granularity: Type.Literal('DAILY'),
+  volume: Type.Integer(),
+  cost: Type.Number(),
+  byDay: Type.Array(
+    Type.Object({
+      date: Type.String(),
+      volume: Type.Integer(),
+      cost: Type.Number(),
+    })
+  ),
+})

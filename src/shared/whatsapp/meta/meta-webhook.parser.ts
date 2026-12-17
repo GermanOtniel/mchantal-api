@@ -1,4 +1,5 @@
 import type {
+  MessagePricing,
   NormalizedInboundEvent,
   NormalizedMessage,
   NormalizedMessageStatus,
@@ -38,6 +39,24 @@ type MetaStatus = {
   timestamp?: string
   recipient_id?: string
   errors?: Array<{ title?: string; message?: string }>
+  pricing?: {
+    billable?: unknown
+    pricing_model?: string
+    type?: unknown
+    category?: unknown
+    subtype?: unknown
+  }
+}
+
+function parsePricing(st: MetaStatus): MessagePricing | undefined {
+  const p = st.pricing
+  if (!p || typeof p !== 'object') return undefined
+  if (typeof p.billable !== 'boolean') return undefined
+  if (typeof p.category !== 'string' || p.category.length === 0) return undefined
+  if (typeof p.type !== 'string' || p.type.length === 0) return undefined
+  const pricing: MessagePricing = { billable: p.billable, type: p.type, category: p.category }
+  if (typeof p.subtype === 'string' && p.subtype.length > 0) pricing.subtype = p.subtype
+  return pricing
 }
 
 function parseTimestamp(ts: string | undefined): Date {
@@ -120,12 +139,14 @@ function normalizeStatus(st: MetaStatus): NormalizedMessageStatus | null {
   const mapped = map[st.status]
   if (!mapped) return null
   const err = st.errors?.[0]
+  const pricing = parsePricing(st)
   return {
     providerMessageId: st.id,
     status: mapped,
     timestamp: parseTimestamp(st.timestamp),
     recipientWaId: st.recipient_id?.replace(/\D/g, ''),
     errorMessage: err?.message ?? err?.title,
+    pricing,
   }
 }
 
