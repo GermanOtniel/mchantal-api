@@ -149,15 +149,21 @@ export class WhatsAppController {
   }
 
   /**
-   * Lista del snapshot para el picker del operador (solo APPROVED y soportadas).
-   * Gated `leads.attend` (es la acción del chat).
+   * Lista del snapshot para el picker del operador (solo APPROVED y soportadas)
+   * o vista de gestión completa con `?status=ALL`.
    */
-  listTemplates = async (_request: FastifyRequest, reply: FastifyReply) => {
+  listTemplates = async (
+    request: FastifyRequest<{ Querystring: { status?: 'APPROVED' | 'ALL' } }>,
+    reply: FastifyReply
+  ) => {
     try {
       if (!this.templateService) {
         return reply.status(503).send({ error: 'Plantillas no configuradas.', code: 'TEMPLATES_UNAVAILABLE' })
       }
-      const templates = await this.templateService.listForSend()
+      const templates =
+        request.query.status === 'ALL'
+          ? await this.templateService.listForManagement()
+          : await this.templateService.listForSend()
       return reply.send({
         items: templates.map((t) => ({
           id: t.id,
@@ -202,6 +208,77 @@ export class WhatsAppController {
       return reply.status(502).send({
         error: 'No se pudo sincronizar las plantillas con Meta.',
         code: 'TEMPLATE_SYNC_FAILED',
+      })
+    }
+  }
+
+  /** Crea la plantilla en Meta (queda PENDING hasta revisión). Gated manage. */
+  createTemplate = async (
+    request: FastifyRequest<{
+      Body: import('../types/templates.types').CreateTemplateInput
+    }>,
+    reply: FastifyReply
+  ) => {
+    try {
+      if (!this.templateService) {
+        return reply.status(503).send({ error: 'Plantillas no configuradas.', code: 'TEMPLATES_UNAVAILABLE' })
+      }
+      const result = await this.templateService.create(request.body)
+      return reply.status(201).send(result)
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return reply.status(err.statusCode).send({ error: err.message, code: err.code })
+      }
+      return reply.status(502).send({
+        error: 'No se pudo crear la plantilla en Meta.',
+        code: 'TEMPLATE_MANAGE_FAILED',
+      })
+    }
+  }
+
+  /** Edición con reemplazo total de componentes. Gated manage. */
+  editTemplate = async (
+    request: FastifyRequest<{
+      Body: import('../types/templates.types').EditTemplateInput
+      Params: { id: string }
+    }>,
+    reply: FastifyReply
+  ) => {
+    try {
+      if (!this.templateService) {
+        return reply.status(503).send({ error: 'Plantillas no configuradas.', code: 'TEMPLATES_UNAVAILABLE' })
+      }
+      const result = await this.templateService.edit(request.params.id, request.body)
+      return reply.send(result)
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return reply.status(err.statusCode).send({ error: err.message, code: err.code })
+      }
+      return reply.status(502).send({
+        error: 'No se pudo editar la plantilla en Meta.',
+        code: 'TEMPLATE_MANAGE_FAILED',
+      })
+    }
+  }
+
+  /** Borrado en Meta + baja local. Gated manage. */
+  deleteTemplate = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply
+  ) => {
+    try {
+      if (!this.templateService) {
+        return reply.status(503).send({ error: 'Plantillas no configuradas.', code: 'TEMPLATES_UNAVAILABLE' })
+      }
+      const result = await this.templateService.remove(request.params.id)
+      return reply.send(result)
+    } catch (err) {
+      if (err instanceof HttpError) {
+        return reply.status(err.statusCode).send({ error: err.message, code: err.code })
+      }
+      return reply.status(502).send({
+        error: 'No se pudo borrar la plantilla en Meta.',
+        code: 'TEMPLATE_MANAGE_FAILED',
       })
     }
   }

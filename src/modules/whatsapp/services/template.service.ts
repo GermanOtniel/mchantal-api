@@ -213,8 +213,12 @@ export class TemplateService {
     return { deleted: true }
   }
 
-  listForManagement(): Promise<SendableTemplate[]> {
-    return this.listForSend()
+  async listForManagement(): Promise<SendableTemplate[]> {
+    const rows = await this.deps.templates.listAll(this.deps.wabaId)
+    return rows.map((row) => ({
+      ...row,
+      sendSupported: this.isSendSupported(row.components),
+    }))
   }
 
   private assertWabaConfigured(): void {

@@ -60,7 +60,7 @@ export type CreateTemplateInput = {
   category: string
   language: string
   body: string
-  examples: string[]
+  examples?: string[]
   headerText?: string | null
   footerText?: string | null
   buttons?: TemplateButtonSpec[]
