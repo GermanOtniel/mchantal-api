@@ -11,7 +11,7 @@ vi.mock('../../modules/rbac/services/permission.service', () => ({
   buildUserAccessProfile: vi.fn(),
 }))
 
-import { loadPermissionsHook, requirePermission } from './rbac.hooks'
+import { loadPermissionsHook, requirePermission, requireAllPermissions } from './rbac.hooks'
 import { HttpError } from '../../modules/auth/http-error'
 
 function makeRequest(over: Partial<{ user: { sub: string }; permissions: Set<string> }> = {}) {
@@ -69,6 +69,27 @@ describe('rbac.hooks', () => {
         statusCode: 403,
         code: 'FORBIDDEN',
       })
+    })
+  })
+
+  describe('requireAllPermissions (AND)', () => {
+    it('no lanza solo con TODOS los permisos', async () => {
+      const guard = requireAllPermissions('leads.attend', 'whatsapp_templates.send')
+      const req = makeRequest({ permissions: new Set(['leads.attend', 'whatsapp_templates.send']) })
+      await expect(guard(req as never, {} as never)).resolves.toBeUndefined()
+    })
+
+    it('lanza 403 si falta cualquiera de los permisos', async () => {
+      const guard = requireAllPermissions('leads.attend', 'whatsapp_templates.send')
+
+      const soloAttend = makeRequest({ permissions: new Set(['leads.attend', 'roles.manage']) })
+      await expect(guard(soloAttend as never, {} as never)).rejects.toMatchObject({
+        statusCode: 403,
+        code: 'FORBIDDEN',
+      })
+
+      const sinNada = makeRequest({})
+      await expect(guard(sinNada as never, {} as never)).rejects.toMatchObject({ statusCode: 403 })
     })
   })
 

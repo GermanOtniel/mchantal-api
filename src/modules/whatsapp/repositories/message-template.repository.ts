@@ -71,4 +71,13 @@ export class MessageTemplateRepository implements MessageTemplateRepositoryPort 
     })
     return rows.map(toData)
   }
+
+  async listAll(wabaId: string): Promise<MessageTemplateData[]> {
+    const rows = await this.repo.find({ where: { wabaId }, order: { name: 'ASC' } })
+    return rows.map(toData)
+  }
+
+  async remove(id: string): Promise<void> {
+    await this.repo.delete({ id })
+  }
 }

@@ -118,3 +118,60 @@ export const SendTemplateMessageBodySchema = Type.Object(
     additionalProperties: false,
   }
 )
+
+/** ---------- Gestión de plantillas (Fase 2, CRUD) ---------- */
+
+export const TemplateButtonInputSchema = Type.Object({
+  type: Type.Union([Type.Literal('URL'), Type.Literal('PHONE_NUMBER'), Type.Literal('QUICK_REPLY')]),
+  text: Type.String({ minLength: 1, maxLength: 25 }),
+  url: Type.Optional(Type.String({ maxLength: 2000 })),
+  phone_number: Type.Optional(Type.String({ maxLength: 16 })),
+})
+
+export const CreateTemplateBodySchema = Type.Object(
+  {
+    name: Type.String({ minLength: 1, maxLength: 512 }),
+    category: Type.Union([Type.Literal('MARKETING'), Type.Literal('UTILITY')]),
+    language: Type.Union([Type.Literal('es'), Type.Literal('es_MX')]),
+    body: Type.String({ minLength: 1, maxLength: 1024 }),
+    examples: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 10 })),
+    headerText: Type.Optional(Type.Union([Type.String({ maxLength: 60 }), Type.Null()])),
+    footerText: Type.Optional(Type.Union([Type.String({ maxLength: 60 }), Type.Null()])),
+    buttons: Type.Optional(Type.Array(TemplateButtonInputSchema, { maxItems: 3 })),
+  },
+  {
+    additionalProperties: false,
+  }
+)
+
+export const EditTemplateBodySchema = Type.Object(
+  {
+    category: Type.Optional(Type.Union([Type.Literal('MARKETING'), Type.Literal('UTILITY')])),
+    body: Type.String({ minLength: 1, maxLength: 1024 }),
+    examples: Type.Optional(Type.Array(Type.String({ maxLength: 200 }), { maxItems: 10 })),
+    headerText: Type.Optional(Type.Union([Type.String({ maxLength: 60 }), Type.Null()])),
+    footerText: Type.Optional(Type.Union([Type.String({ maxLength: 60 }), Type.Null()])),
+    buttons: Type.Optional(Type.Array(TemplateButtonInputSchema, { maxItems: 3 })),
+  },
+  {
+    additionalProperties: false,
+  }
+)
+
+export const TemplateManageResultSchema = Type.Object({
+  id: Type.String(),
+  status: Type.String(),
+  category: Type.Union([Type.String(), Type.Null()]),
+})
+
+export const TemplateDeleteResultSchema = Type.Object({
+  deleted: Type.Boolean(),
+})
+
+export const TemplateIdParamsSchema = Type.Object({
+  id: Type.String({ format: 'uuid' }),
+})
+
+export const ListTemplatesQuerySchema = Type.Object({
+  status: Type.Optional(Type.Union([Type.Literal('APPROVED'), Type.Literal('ALL')])),
+})
