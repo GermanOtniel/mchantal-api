@@ -1,10 +1,15 @@
 import type { FastifyReply, FastifyRequest } from 'fastify'
+import type { Static } from '@sinclair/typebox'
 import { HttpError } from '../../auth/http-error'
 import { mapProviderError, WhatsAppProviderError } from '../../../shared/whatsapp/errors'
 import type { WhatsAppProvider } from '../../../shared/whatsapp/whatsapp-provider.interface'
 import type { ConversationService } from '../services/conversation.service'
 import type { TemplateService } from '../services/template.service'
 import { encodeMessageCursor } from '../repositories/whatsapp-message.repository'
+import type {
+  CreateTemplateBodySchema,
+  EditTemplateBodySchema,
+} from '../schemas/whatsapp.schemas'
 
 export class WhatsAppController {
   constructor(
@@ -215,7 +220,7 @@ export class WhatsAppController {
   /** Crea la plantilla en Meta (queda PENDING hasta revisión). Gated manage. */
   createTemplate = async (
     request: FastifyRequest<{
-      Body: import('../types/templates.types').CreateTemplateInput
+      Body: Static<typeof CreateTemplateBodySchema>
     }>,
     reply: FastifyReply
   ) => {
@@ -239,7 +244,7 @@ export class WhatsAppController {
   /** Edición con reemplazo total de componentes. Gated manage. */
   editTemplate = async (
     request: FastifyRequest<{
-      Body: import('../types/templates.types').EditTemplateInput
+      Body: Static<typeof EditTemplateBodySchema>
       Params: { id: string }
     }>,
     reply: FastifyReply

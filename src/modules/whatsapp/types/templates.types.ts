@@ -50,10 +50,15 @@ export interface TemplateResolverPort {
   resolveTemplate(templateId: string): Promise<MessageTemplateData>
 }
 
-export type TemplateButtonSpec =
-  | { type: 'URL'; text: string; url: string }
-  | { type: 'PHONE_NUMBER'; text: string; phone_number: string }
-  | { type: 'QUICK_REPLY'; text: string }
+export type TemplateButtonSpec = TemplateButtonInput
+
+export type TemplateButtonInput = {
+  type: string
+  text: string
+  url?: string
+  phone_number?: string
+}
+
 
 export type CreateTemplateInput = {
   name: string
@@ -66,6 +71,6 @@ export type CreateTemplateInput = {
   buttons?: TemplateButtonSpec[]
 }
 
-export type EditTemplateInput = Omit<CreateTemplateInput, 'name' | 'language'> & {
+export type EditTemplateInput = Omit<CreateTemplateInput, 'name' | 'language' | 'category'> & {
   category?: string
 }

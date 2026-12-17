@@ -1,5 +1,5 @@
 import { bodyPlaceholders } from './templates'
-import type { TemplateComponent } from '../../modules/whatsapp/types/templates.types'
+import type { TemplateButtonInput, TemplateComponent } from '../../modules/whatsapp/types/templates.types'
 
 /**
  * Arma los componentes de una plantilla (crear/editar) aplicando las reglas de
@@ -7,10 +7,7 @@ import type { TemplateComponent } from '../../modules/whatsapp/types/templates.t
  * consecutivas + examples, footer ≤60, ≤3 botones sin media.
  * Design: docs/plans/2026-12-17-plantillas-fase2-crud-design.md.
  */
-export type TemplateButtonInput =
-  | { type: 'URL'; text: string; url: string }
-  | { type: 'PHONE_NUMBER'; text: string; phone_number: string }
-  | { type: 'QUICK_REPLY'; text: string }
+export type { TemplateButtonInput } from '../../modules/whatsapp/types/templates.types'
 
 export type BuildTemplateComponentsInput = {
   body: string
@@ -71,10 +68,13 @@ export function buildTemplateComponents(input: BuildTemplateComponentsInput): Bu
     if (btn.type === 'URL') {
       const url = (btn.url ?? '').trim()
       if (!/^https:\/\//.test(url)) fail('La URL del botón debe iniciar con https://')
-    }
-    if (btn.type === 'PHONE_NUMBER') {
+    } else if (btn.type === 'PHONE_NUMBER') {
       const phone = (btn.phone_number ?? '').trim()
       if (!/^\+[0-9]{8,15}$/.test(phone)) fail('El teléfono del botón debe estar en formato internacional (+52…) sin espacios.')
+    } else if (btn.type === 'QUICK_REPLY') {
+      // ok
+    } else {
+      fail('Tipo de botón inválido (usa URL, PHONE_NUMBER o QUICK_REPLY).')
     }
   }
 
