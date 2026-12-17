@@ -86,8 +86,68 @@ export function validateFlowDefinition(flow: unknown): ValidationIssue[] {
     detectCycles(nodes as Record<string, unknown>, entry, issues)
     detectAssignmentWarnings(nodes as Record<string, unknown>, entry, issues)
   }
+  validateStoreAsKeys(nodes as Record<string, unknown>, nodeIds, issues)
 
   return issues
+}
+
+/** Formato válido para `answers[...]`: debe poder interpolarse en `{{answers.clave}}` (regex \w). */
+const STOREAS_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
+
+/**
+ * Valida las claves `storeAs` de los nodos de texto:
+ * - formato inválido (acentos, espacios, guiones) → error: `{{answers.x}}` nunca interpola.
+ * - clave repetida entre nodos → warning: cada captura pisa la anterior en `answers`.
+ * - clave igual a un id de nodo → warning: los botones/listas ya guardan en `answers[<id de nodo>]`.
+ */
+function validateStoreAsKeys(
+  nodes: Record<string, unknown>,
+  nodeIds: Set<string>,
+  issues: ValidationIssue[]
+): void {
+  const seen = new Map<string, string>()
+  for (const [key, raw] of Object.entries(nodes)) {
+    if (!isPlainObject(raw)) continue
+    const node = raw as { type?: unknown; storeAs?: unknown }
+    if (node.type !== 'text_input' && node.type !== 'free_text') continue
+    if (typeof node.storeAs !== 'string' || node.storeAs.trim() === '') continue
+    const storeAs = node.storeAs
+    const base = `flow.nodes.${key}.storeAs`
+
+    if (!STOREAS_PATTERN.test(storeAs)) {
+      issues.push(
+        issue(
+          base,
+          'STOREAS_INVALID_FORMAT',
+          `"${storeAs}" no sirve como clave: usa solo letras, números y guion bajo (ej. "estado"), porque se interpola como {{answers.${storeAs}}}.`
+        )
+      )
+      continue
+    }
+    const previous = seen.get(storeAs)
+    if (previous !== undefined) {
+      issues.push(
+        issue(
+          base,
+          'STOREAS_DUPLICATE',
+          `"${storeAs}" ya lo usa el nodo "${previous}": las respuestas se sobrescriben entre sí. Usa una clave por dato.`,
+          'warning'
+        )
+      )
+      continue
+    }
+    seen.set(storeAs, key)
+    if (nodeIds.has(storeAs)) {
+      issues.push(
+        issue(
+          base,
+          'STOREAS_NODE_ID_COLLISION',
+          `"${storeAs}" es también el id de un nodo, que guarda su elección en answers.${storeAs}. Renombra la clave.`,
+          'warning'
+        )
+      )
+    }
+  }
 }
 
 /** Resuelve el nodo de entrada: entryNodeId (válido) → 'welcome' (si es interactive/list) → primer interactive/list. */
