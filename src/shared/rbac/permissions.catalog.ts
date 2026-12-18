@@ -10,6 +10,7 @@ export const PERMISSIONS = {
   LEADS_FILTER_STATUS: 'leads.filter.status',
   LEADS_FILTER_ASSIGNMENT: 'leads.filter.assignment',
   LEADS_CLEAR_NEEDS_REPLY: 'leads.clear_needs_reply',
+  LEADS_VIEW: 'leads.view',
   LEADS_ATTEND: 'leads.attend',
   LEADS_REASSIGN: 'leads.reassign',
   LEADS_CHANGE_STATUS: 'leads.change_status',
@@ -85,9 +86,14 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
     description: 'Marcar como atendido (descartar aviso de necesita respuesta)',
   },
   {
+    key: PERMISSIONS.LEADS_VIEW,
+    module: 'leads',
+    description: 'Ver un lead y su conversación sin responder (solo lectura)',
+  },
+  {
     key: PERMISSIONS.LEADS_ATTEND,
     module: 'leads',
-    description: 'Atender un lead (vista de atención, chat, acciones)',
+    description: 'Atender un lead (responder en el chat, adjuntar archivos, reanudar el flujo)',
   },
   {
     key: PERMISSIONS.LEADS_REASSIGN,

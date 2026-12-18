@@ -19,6 +19,16 @@ describe('permissions catalog — leads listing (Scope A)', () => {
     expect(def!.description.length).toBeGreaterThan(0)
   })
 
+  it('LEADS_VIEW existe, va en el módulo leads y los roles de sistema lo heredan', () => {
+    expect(PERMISSIONS.LEADS_VIEW).toBe('leads.view')
+    const def = PERMISSION_CATALOG.find((p) => p.key === PERMISSIONS.LEADS_VIEW)
+    expect(def).toBeDefined()
+    expect(def!.module).toBe('leads')
+    expect(def!.description.length).toBeGreaterThan(0)
+    expect(SYSTEM_ROLES.SUPER_ADMIN.permissionKeys).toContain(PERMISSIONS.LEADS_VIEW)
+    expect(SYSTEM_ROLES.GENERAL_ADMIN.permissionKeys).toContain(PERMISSIONS.LEADS_VIEW)
+  })
+
   it('LEADS_REASSIGN existe y está en PERMISSION_CATALOG con módulo leads', () => {
     expect(PERMISSIONS.LEADS_REASSIGN).toBe('leads.reassign')
     const def = PERMISSION_CATALOG.find((p) => p.key === PERMISSIONS.LEADS_REASSIGN)

@@ -29,6 +29,15 @@ import type { LeadFlowStateRepositoryPort } from '../types/leads.types'
 
 import { isTerminal } from '../services/flow-engine'
 
+/**
+ * Ver un lead es lectura: `leads.view` abre la vista de atención (ficha, respuestas,
+ * actividad, historial del chat) SIN habilitar respuestas. `leads.attend` implica
+ * `leads.view`, así que cualquier operador actual conserva el acceso.
+ */
+export function canViewLead(permissions: Set<string>): boolean {
+  return permissions.has(PERMISSIONS.LEADS_VIEW) || permissions.has(PERMISSIONS.LEADS_ATTEND)
+}
+
 // Replica local de findFirstInteractiveNode del FlowEngine (sin importar flow-engine para evitar acoplamiento).
 function findFirstInteractiveNode(flow: FlowDefinition): string | null {
   const nodes = flow.nodes ?? {}
@@ -197,7 +206,7 @@ export class LeadsService {
     leadId: string
   }): Promise<LeadDetailResponse> {
     const { permissions, userId, leadId } = input
-    if (!permissions.has(PERMISSIONS.LEADS_ATTEND)) {
+    if (!canViewLead(permissions)) {
       throw new HttpError('Forbidden', 403, 'FORBIDDEN')
     }
     const lead = await this.campaignLeads.findById(leadId)
@@ -323,7 +332,7 @@ export class LeadsService {
     leadId: string
   }): Promise<LeadEventResponse[]> {
     const { permissions, userId, leadId } = input
-    if (!permissions.has(PERMISSIONS.LEADS_ATTEND)) {
+    if (!canViewLead(permissions)) {
       throw new HttpError('Forbidden', 403, 'FORBIDDEN')
     }
     const lead = await this.campaignLeads.findById(leadId)
