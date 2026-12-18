@@ -4,6 +4,7 @@ import { jwtAuthHook } from '../../../shared/auth/jwt-auth.hook'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import {
   loadPermissionsHook,
+  requireAnyPermission,
   requirePermission,
   requireAllPermissions,
 } from '../../../shared/rbac/rbac.hooks'
@@ -34,10 +35,10 @@ import { getTemplateService } from '../create-template-service'
 
 /**
  * Endpoints de WhatsApp para la vista "Atender lead" (Fase 1, lead-attend).
- * Sólo 3 rutas, todas gated por LEADS_ATTEND:
- *   GET  /conversations/:id/messages  — historial de mensajes de la conversación
- *   POST /messages                    — envío de texto (siempre con conversationId)
- *   GET  /events                       — stream SSE en tiempo real
+ *   GET  /conversations/:id/messages  — historial (LECTURA: leads.view o leads.attend)
+ *   GET  /events                      — SSE en tiempo real (LECTURA: leads.view o leads.attend)
+ *   POST /messages                    — envío de texto (ESCRITURA: sólo leads.attend)
+ *   POST /messages/media              — archivos (ESCRITURA: sólo leads.attend)
  *
  * No se exponen /conversations (listado) ni /conversations/:id/read (mark-read):
  * esos son de Fase 2 (panel de conversaciones).
@@ -62,10 +63,11 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
   app.addHook('preHandler', jwtAuthHook)
   app.addHook('preHandler', loadPermissionsHook)
 
+  // Lectura del historial: el visor (`leads.view`) abre el chat sin poder responder.
   app.get(
     '/conversations/:id/messages',
     {
-      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      preHandler: requireAnyPermission(PERMISSIONS.LEADS_VIEW, PERMISSIONS.LEADS_ATTEND),
       schema: {
         params: ConversationIdParamsSchema,
         querystring: ListMessagesQuerySchema,
@@ -248,9 +250,10 @@ export const whatsappPlugin: FastifyPluginAsyncTypebox = async (app) => {
     controller.sendTemplateMessage
   )
 
+  // SSE: es lectura (avisar de mensajes nuevos no habilita responder).
   app.get(
     '/events',
-    { preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND) },
+    { preHandler: requireAnyPermission(PERMISSIONS.LEADS_VIEW, PERMISSIONS.LEADS_ATTEND) },
     realtimeController.subscribe
   )
 }
