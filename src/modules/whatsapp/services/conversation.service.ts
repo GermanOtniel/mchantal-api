@@ -172,6 +172,7 @@ export class ConversationService {
         interactiveReplyId: message.interactiveReplyId,
         interactiveReplyTitle: message.interactiveReplyTitle,
         interactiveType: message.interactiveType,
+        ...(message.buttonPayload ? { quickReplyPayload: message.buttonPayload } : {}),
       },
     })
 
