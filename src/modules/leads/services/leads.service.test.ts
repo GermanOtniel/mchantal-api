@@ -494,9 +494,22 @@ function dictProdData(over: Partial<MatcherDictionaryData> = {}): MatcherDiction
 }
 
 describe('LeadsService.getLead', () => {
-  it('sin leads.attend → 403', async () => {
+  it('sin leads.attend ni leads.view → 403', async () => {
     const svc = mkSvc()
     await expect(svc.getLead({ permissions: perms(PERMISSIONS.LEADS_READ), userId: 'u1', leadId: 'l1' })).rejects.toMatchObject({ statusCode: 403 })
+  })
+
+  it('con sólo leads.view → 200 (visor: abre el detalle sin poder responder)', async () => {
+    const svc = mkSvc()
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_VIEW, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+    expect(res.id).toBe('l1')
+    expect(res.folio).toBe('MC-1')
+  })
+
+  it('con leads.attend sigue abriendo el detalle (attend implica view)', async () => {
+    const svc = mkSvc()
+    const res = await svc.getLead({ permissions: perms(PERMISSIONS.LEADS_ATTEND, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+    expect(res.id).toBe('l1')
   })
 
   it('lead no existe → 404', async () => {
@@ -918,9 +931,15 @@ function leadEventData(over: Partial<LeadEventData> = {}): LeadEventData {
 }
 
 describe('LeadsService.getTimeline', () => {
-  it('sin leads.attend → 403', async () => {
+  it('sin leads.attend ni leads.view → 403', async () => {
     const svc = mkSvc()
     await expect(svc.getTimeline({ permissions: perms(PERMISSIONS.LEADS_READ), userId: 'u1', leadId: 'l1' })).rejects.toMatchObject({ statusCode: 403 })
+  })
+
+  it('con sólo leads.view → devuelve la actividad del lead', async () => {
+    const svc = mkSvc()
+    const res = await svc.getTimeline({ permissions: perms(PERMISSIONS.LEADS_VIEW, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })
+    expect(Array.isArray(res)).toBe(true)
   })
 
   it('lead no existe → 404', async () => {
@@ -1214,6 +1233,11 @@ describe('LeadsService.resumeFlow', () => {
   it('sin leads.attend → 403', async () => {
     const svc = mkSvc()
     await expect(svc.resumeFlow({ permissions: perms(PERMISSIONS.LEADS_READ), userId: 'u1', leadId: 'l1' })).rejects.toMatchObject({ statusCode: 403 })
+  })
+
+  it('con sólo leads.view → 403 (reanudar el flujo es una acción, no lectura)', async () => {
+    const svc = mkSvc()
+    await expect(svc.resumeFlow({ permissions: perms(PERMISSIONS.LEADS_VIEW, PERMISSIONS.LEADS_READ_ALL), userId: 'u1', leadId: 'l1' })).rejects.toMatchObject({ statusCode: 403 })
   })
 
   it('lead no existe → 404', async () => {

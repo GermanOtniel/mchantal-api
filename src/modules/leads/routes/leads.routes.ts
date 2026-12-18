@@ -4,6 +4,7 @@ import { getEnv } from '../../../config/env'
 import { PERMISSIONS } from '../../../shared/rbac/permissions.catalog'
 import {
   loadPermissionsHook,
+  requireAnyPermission,
   requirePermission,
 } from '../../../shared/rbac/rbac.hooks'
 import { LeadsController } from '../controllers/leads.controller'
@@ -95,10 +96,11 @@ export const leadsPlugin: FastifyPluginAsyncTypebox = async (app) => {
     controller.clearNeedsReply
   )
 
+  // Lectura del lead: `leads.view` (visor) o `leads.attend` (operador, que implica ver).
   app.get(
     '/:id',
     {
-      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      preHandler: requireAnyPermission(PERMISSIONS.LEADS_VIEW, PERMISSIONS.LEADS_ATTEND),
       schema: { params: LeadIdParamsSchema, response: { 200: LeadDetailResponseSchema } },
     },
     controller.getLead
@@ -107,7 +109,7 @@ export const leadsPlugin: FastifyPluginAsyncTypebox = async (app) => {
   app.get(
     '/:id/timeline',
     {
-      preHandler: requirePermission(PERMISSIONS.LEADS_ATTEND),
+      preHandler: requireAnyPermission(PERMISSIONS.LEADS_VIEW, PERMISSIONS.LEADS_ATTEND),
       schema: { params: LeadIdParamsSchema, response: { 200: LeadTimelineResponseSchema } },
     },
     controller.getTimeline
