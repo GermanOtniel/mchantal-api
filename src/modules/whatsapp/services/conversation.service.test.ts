@@ -135,6 +135,28 @@ describe('ConversationService.processInboundEvents — mensaje', () => {
     }))
   })
 
+  it('quick reply de plantilla: se persiste como type button con el label como bodyText y el payload en metadata', async () => {
+    const deps = makeDeps()
+    const svc = new ConversationService(deps)
+    await svc.processInboundEvents([{
+      kind: 'message',
+      message: msg({
+        type: 'button',
+        text: 'Quiero información',
+        buttonPayload: 'quiero-informacion',
+        interactiveReplyId: undefined,
+        interactiveReplyTitle: undefined,
+        interactiveType: undefined,
+      }),
+    }], {} as WhatsAppSender)
+
+    expect(deps.messages.create).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'button',
+      bodyText: 'Quiero información',
+      metadata: expect.objectContaining({ quickReplyPayload: 'quiero-informacion' }),
+    }))
+  })
+
   it('sin provider o sin engine: persiste pero no despacha', async () => {
     const deps = makeDeps()
     deps.flowEngine = undefined

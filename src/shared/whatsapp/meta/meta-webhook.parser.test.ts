@@ -39,6 +39,43 @@ describe('parseMetaInboundPayload', () => {
     expect(events[0].message.waId).toBe('521234567890')
   })
 
+  it('parsea una respuesta rápida de plantilla (type button) como texto escrito por el lead', () => {
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [{ changes: [{ value: {
+        contacts: [{ wa_id: '521234567890', profile: { name: 'Ana' } }],
+        messages: [{
+          id: 'm-btn',
+          from: '521234567890',
+          timestamp: '1700000005',
+          type: 'button',
+          button: { payload: 'quiero-informacion', text: 'Quiero información' },
+        }],
+      } }] }],
+    }
+    const events = parseMetaInboundPayload(payload)
+    expect(events).toHaveLength(1)
+    const m = events[0].message
+    expect(m.type).toBe('button')
+    expect(m.text).toBe('Quiero información')
+    expect(m.buttonPayload).toBe('quiero-informacion')
+    // NO se marca como interactive: el flujo no debe avanzar con el payload de la plantilla
+    expect(m.interactiveReplyId).toBeUndefined()
+    expect(m.interactiveType).toBeUndefined()
+  })
+
+  it('quick reply sin text: usa el payload como texto visible', () => {
+    const payload = {
+      object: 'whatsapp_business_account',
+      entry: [{ changes: [{ value: {
+        messages: [{ id: 'm-btn2', from: '123', timestamp: '1700000006', type: 'button', button: { payload: 'Solo payload' } }],
+      } }] }],
+    }
+    const events = parseMetaInboundPayload(payload)
+    expect(events[0].message.type).toBe('button')
+    expect(events[0].message.text).toBe('Solo payload')
+  })
+
   it('parsea un evento de status (delivered)', () => {
     const payload = {
       object: 'whatsapp_business_account',

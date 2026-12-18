@@ -31,6 +31,8 @@ type MetaInboundMessage = {
   }
   image?: { id?: string; mime_type?: string; caption?: string }
   document?: { id?: string; mime_type?: string; caption?: string; filename?: string }
+  /** Respuesta rápida de una plantilla: `text` es el label y `payload` el valor del botón. */
+  button?: { payload?: string; text?: string }
 }
 
 type MetaStatus = {
@@ -70,6 +72,7 @@ function mapMessageType(type: string | undefined): NormalizedMessageType {
   switch (type) {
     case 'text': return 'text'
     case 'interactive': return 'interactive'
+    case 'button': return 'button'
     case 'image': return 'image'
     case 'audio': return 'audio'
     case 'document': return 'document'
@@ -89,6 +92,7 @@ function normalizeMessage(msg: MetaInboundMessage, contactName?: string): Normal
   let mediaId: string | undefined
   let mediaMimeType: string | undefined
   let mediaFileName: string | undefined
+  let buttonPayload: string | undefined
 
   if (type === 'text') {
     text = msg.text?.body
@@ -104,6 +108,11 @@ function normalizeMessage(msg: MetaInboundMessage, contactName?: string): Normal
       interactiveReplyTitle = msg.interactive.list_reply?.title
       text = interactiveReplyTitle
     }
+  } else if (type === 'button') {
+    // Quick reply de plantilla: se trata como si el lead hubiera escrito el label.
+    // NO se marca como interactive: el flujo no debe avanzar por el payload del botón.
+    buttonPayload = msg.button?.payload
+    text = msg.button?.text ?? msg.button?.payload
   } else if (type === 'image' && msg.image) {
     mediaId = msg.image.id
     mediaMimeType = msg.image.mime_type
@@ -125,6 +134,7 @@ function normalizeMessage(msg: MetaInboundMessage, contactName?: string): Normal
     interactiveReplyId,
     interactiveReplyTitle,
     interactiveType,
+    buttonPayload,
     mediaId,
     mediaMimeType,
     mediaFileName,
