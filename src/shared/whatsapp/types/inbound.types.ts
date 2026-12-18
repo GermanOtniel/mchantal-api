@@ -5,6 +5,8 @@ export type NormalizedMessageType =
   | 'document'
   | 'video'
   | 'interactive'
+  /** Respuesta rápida de una plantilla (`type: "button"` en el webhook de Meta). */
+  | 'button'
   | 'unknown'
 
 export type NormalizedMessage = {
@@ -17,6 +19,8 @@ export type NormalizedMessage = {
   interactiveReplyId?: string
   interactiveReplyTitle?: string
   interactiveType?: 'button_reply' | 'list_reply'
+  /** `button.payload` de una respuesta rápida de plantilla (se guarda en metadata). */
+  buttonPayload?: string
   mediaId?: string
   mediaMimeType?: string
   mediaFileName?: string
